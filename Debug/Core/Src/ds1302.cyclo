@@ -1,0 +1,11 @@
+../Core/Src/ds1302.c:10:13:DS1302_IO_Write	1
+../Core/Src/ds1302.c:20:12:DS1302_IO_Read	1
+../Core/Src/ds1302.c:31:13:DS1302_WriteByte	2
+../Core/Src/ds1302.c:43:16:DS1302_ReadByte	3
+../Core/Src/ds1302.c:56:6:DS1302_Init	1
+../Core/Src/ds1302.c:69:6:DS1302_WriteReg	1
+../Core/Src/ds1302.c:78:9:DS1302_ReadReg	1
+../Core/Src/ds1302.c:89:6:DS1302_StoreByte	2
+../Core/Src/ds1302.c:94:9:DS1302_RecallByte	2
+../Core/Src/ds1302.c:99:6:DS1302_SetTime	1
+../Core/Src/ds1302.c:110:8:DS1302_GetTime	2
