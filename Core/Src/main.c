@@ -23,8 +23,10 @@
 /* USER CODE BEGIN Includes */
 #include "I2C_LCD.h"
 #include "I2C_LCD_cfg.h"
+#include "menu.h"
 #include "ds1302.h"
 #include "encoder.h"
+#include "Util.h"
 #include <string.h>
 /* USER CODE END Includes */
 
@@ -108,56 +110,53 @@ int main(void)
   /* USER CODE BEGIN 2 */
 
   I2C_LCD_Init(0);
-  I2C_LCD_Clear(I2C_LCD_1);
-  I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);   // первая строка, первый символ
-  I2C_LCD_WriteString(I2C_LCD_1, "Hello, World!");
-  I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);   // вторая строка
-  I2C_LCD_WriteString(I2C_LCD_1, "LCD OK :)");
 
   EncoderInit(&htim3);
 
-  HAL_Delay(5000);
+  DS1302_Init();
+
+  //MenuInit();
+
+  struct tm t = {
+          .tm_sec = 10,
+          .tm_min = 23,
+          .tm_hour = 11,
+          .tm_mday = 1,
+          .tm_mon = 8,   // месяц (0–11), поэтому 8 = сентябрь
+          .tm_year = 125, // годы с 1900 (125 = 2025)
+          .tm_wday = 1    // понедельник
+      };
+  time_t timestamp = mktime(&t);
+  Ds1302Time setTime = {10, 23, 11, 1, 9, 25, 1};
+  DS1302_SetTime(&setTime);
 
 
-  /* Init DS1302 */
-    DS1302_Init();
-
-    // ---- Один раз выставляем время ----
-    // например 01.09.2025 11:23:10
-    struct tm t = {
-        .tm_sec = 10,
-        .tm_min = 23,
-        .tm_hour = 11,
-        .tm_mday = 1,
-        .tm_mon = 8,   // месяц (0–11), поэтому 8 = сентябрь
-        .tm_year = 125, // годы с 1900 (125 = 2025)
-        .tm_wday = 1    // понедельник
-    };
-    time_t timestamp = mktime(&t);
-    DS1302_SetTime(timestamp);
-
-    I2C_LCD_Clear(I2C_LCD_1);
 
     /* Main loop */
-    while (1)
-    {
-        time_t now = DS1302_GetTime();
-        struct tm *tm_info = localtime(&now);
+  while (1)
+  {
 
-        // строка с временем
-        snprintf(lcdBuffer, sizeof(lcdBuffer), "Time %02d:%02d:%02d",
-                 tm_info->tm_hour, tm_info->tm_min, tm_info->tm_sec);
-        I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
-        I2C_LCD_WriteString(I2C_LCD_1, lcdBuffer);
+    // MenuUpdate();
+    // DELAY_MS(10);
+	  time_t now = DS1302_GetTime();
+	  struct tm *tm_info = localtime(&now);
 
-        // строка с датой
-        snprintf(lcdBuffer, sizeof(lcdBuffer), "%02d/%02d/20%02d",
-                 tm_info->tm_mday, tm_info->tm_mon + 1, tm_info->tm_year - 100);
-        I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
-        I2C_LCD_WriteString(I2C_LCD_1, lcdBuffer);
+	          // строка с временем
+	  snprintf(lcdBuffer, sizeof(lcdBuffer), "Time %02d:%02d:%02d",
+	                   tm_info->tm_hour, tm_info->tm_min, tm_info->tm_sec);
+	  I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
+	  I2C_LCD_WriteString(I2C_LCD_1, lcdBuffer);
 
-        HAL_Delay(1000);
-    }
+	          // строка с датой
+	  snprintf(lcdBuffer, sizeof(lcdBuffer), "%02d/%02d/20%02d",
+	                   tm_info->tm_mday, tm_info->tm_mon + 1, tm_info->tm_year - 100);
+	  I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
+	  I2C_LCD_WriteString(I2C_LCD_1, lcdBuffer);
+
+	  HAL_Delay(1000);
+
+     // здесь можно добавить другие периодические задачи по тому же шаблону
+  }
   /* USER CODE END 3 */
 }
 
