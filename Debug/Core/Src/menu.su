@@ -1,0 +1,12 @@
+../Core/Src/menu.c:44:6:MenuInit	16	static
+../Core/Src/menu.c:64:13:MenuDrawPlantOne	8	static
+../Core/Src/menu.c:73:13:MenuDrawAddPlant	8	static
+../Core/Src/menu.c:82:13:MenuDrawDeletePlant	8	static
+../Core/Src/menu.c:91:6:MenuUpdate	32	static
+../Core/Src/menu.c:221:13:MenuDrawClock	56	static
+../Core/Src/menu.c:247:13:printTwoDigit	24	static
+../Core/Src/menu.c:254:13:MenuDrawDateSettings	16	static
+../Core/Src/menu.c:288:13:MenuDrawMainMenu	8	static
+../Core/Src/menu.c:299:13:blinkCursor	32	static
+../Core/Src/menu.c:346:13:clampTimeField	16	static
+../Core/Src/menu.c:359:13:handleButtonLongShort	16	static

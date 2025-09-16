@@ -2,7 +2,6 @@
 #define DS1302_H
 
 #include "stm32f1xx_hal.h"
-#include <time.h>
 
 // ==== Пины для DS1302 (настраивай под свой проект) ====
 #define DS1302_SCLK_PORT   GPIOA
@@ -13,6 +12,11 @@
 
 #define DS1302_CE_PORT     GPIOA
 #define DS1302_CE_PIN      GPIO_PIN_0
+
+#define DS1302_FLAG_ADDR 0
+#define DS1302_FLAG_VALUE 0xA5
+#define STOP 1
+#define START 0
 
 // ==== Команды ====
 enum {
@@ -29,16 +33,31 @@ enum {
     DS1302_RAM_BASE    = 0xC0
 };
 
+typedef struct{
+	uint8_t hour;
+	uint8_t min;
+	uint8_t sec;
+	uint8_t date;
+	uint8_t month;
+	uint8_t year;
+	uint8_t weekday;
+}DateTime_t;
+
 // ==== Функции ====
 void DS1302_Init(void);
 
-void DS1302_SetTime(time_t t);
-time_t DS1302_GetTime(void);
+void DS1302_SetTime(DateTime_t *t);
+void DS1302_GetTime(DateTime_t *t);
 
 void DS1302_WriteReg(uint8_t reg, uint8_t val);
 uint8_t DS1302_ReadReg(uint8_t reg);
 
 void DS1302_StoreByte(uint8_t addr, uint8_t data);
 uint8_t DS1302_RecallByte(uint8_t addr);
+
+uint8_t DS1302_IsTimeValid(void);
+void DS1302_SetTimeValid(void);
+
+void DS1302_ClockHalt(uint8_t halt);
 
 #endif

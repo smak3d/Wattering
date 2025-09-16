@@ -1,6 +1,7 @@
-../Core/Src/encoder.c:20:6:EncoderInit	1
-../Core/Src/encoder.c:29:6:EncoderUpdate	8
-../Core/Src/encoder.c:77:16:EncoderGetState	1
-../Core/Src/encoder.c:82:5:EncoderGetDelta	2
-../Core/Src/encoder.c:91:5:EncoderGetButtonState	1
-../Core/Src/encoder.c:96:6:EncoderResetState	1
+../Core/Src/encoder.c:21:6:EncoderInit	1
+../Core/Src/encoder.c:31:6:EncoderUpdate	9
+../Core/Src/encoder.c:86:16:EncoderGetState	1
+../Core/Src/encoder.c:91:5:EncoderGetDelta	3
+../Core/Src/encoder.c:108:5:EncoderGetButtonState	1
+../Core/Src/encoder.c:113:6:EncoderResetState	1
+../Core/Src/encoder.c:118:6:EncoderLCD_Test	4

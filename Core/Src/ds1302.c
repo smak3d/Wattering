@@ -66,6 +66,16 @@ void DS1302_Init(void) {
     DS1302_SCLK_LOW();
 }
 
+static uint8_t bin2bcd(uint8_t val)
+{
+	return (val%10)|((val/10)<<4);
+}
+
+static uint8_t bcd2bin(uint8_t val)
+{
+	return (val&0x0F)+((val>>4)*10);
+}
+
 void DS1302_WriteReg(uint8_t reg, uint8_t val) {
     DS1302_CE_HIGH();
     HAL_Delay(1);
@@ -96,33 +106,50 @@ uint8_t DS1302_RecallByte(uint8_t addr) {
     return DS1302_ReadReg(DS1302_RAM_BASE + (addr << 1) + 1);
 }
 
-void DS1302_SetTime(time_t t) {
-    struct tm *tm_info = localtime(&t);
-    DS1302_WriteReg(DS1302_SECONDS, (tm_info->tm_sec % 10) | ((tm_info->tm_sec / 10) << 4));
-    DS1302_WriteReg(DS1302_MINUTES, (tm_info->tm_min % 10) | ((tm_info->tm_min / 10) << 4));
-    DS1302_WriteReg(DS1302_HOURS,   (tm_info->tm_hour % 10) | ((tm_info->tm_hour / 10) << 4));
-    DS1302_WriteReg(DS1302_DATE,    (tm_info->tm_mday % 10) | ((tm_info->tm_mday / 10) << 4));
-    DS1302_WriteReg(DS1302_MONTH,   ((tm_info->tm_mon + 1) % 10) | (((tm_info->tm_mon + 1) / 10) << 4));
-    DS1302_WriteReg(DS1302_DAY,     tm_info->tm_wday + 1);
-    DS1302_WriteReg(DS1302_YEAR,    ((tm_info->tm_year - 100) % 10) | (((tm_info->tm_year - 100) / 10) << 4));
+void DS1302_SetTime(DateTime_t *dt) {
+    DS1302_WriteReg(DS1302_SECONDS, bin2bcd(dt->sec));
+    DS1302_WriteReg(DS1302_MINUTES, bin2bcd(dt->min));
+    DS1302_WriteReg(DS1302_HOURS,   bin2bcd(dt->hour));
+    DS1302_WriteReg(DS1302_DATE,    bin2bcd(dt->date));
+    DS1302_WriteReg(DS1302_MONTH,   bin2bcd(dt->month));
+    DS1302_WriteReg(DS1302_DAY,     bin2bcd(dt->weekday));
+    DS1302_WriteReg(DS1302_YEAR,    bin2bcd(dt->year));
 }
 
-time_t DS1302_GetTime(void) {
-    uint8_t regs[7];
-    struct tm tm_info = {0};
+void DS1302_GetTime(DateTime_t *dt) {
+    dt->sec     = bcd2bin(DS1302_ReadReg(DS1302_SECONDS));
+    dt->min     = bcd2bin(DS1302_ReadReg(DS1302_MINUTES));
+    dt->hour    = bcd2bin(DS1302_ReadReg(DS1302_HOURS));
+    dt->date    = bcd2bin(DS1302_ReadReg(DS1302_DATE));
+    dt->month   = bcd2bin(DS1302_ReadReg(DS1302_MONTH));
+    dt->weekday = bcd2bin(DS1302_ReadReg(DS1302_DAY));
+    dt->year    = bcd2bin(DS1302_ReadReg(DS1302_YEAR));
+}
 
-    DS1302_CE_HIGH();
-    HAL_Delay(1);
-    DS1302_WriteByte(DS1302_CLOCK_BURST | 0x01);
-    for (int i = 0; i < 7; i++) regs[i] = DS1302_ReadByte();
-    DS1302_CE_LOW();
+uint8_t DS1302_IsTimeValid(void)
+{
+	return (DS1302_RecallByte(DS1302_FLAG_ADDR) == DS1302_FLAG_VALUE);
+}
 
-    tm_info.tm_sec  = (regs[0] & 0x0F) + ((regs[0] >> 4) * 10);
-    tm_info.tm_min  = (regs[1] & 0x0F) + ((regs[1] >> 4) * 10);
-    tm_info.tm_hour = (regs[2] & 0x0F) + ((regs[2] >> 4) * 10);
-    tm_info.tm_mday = (regs[3] & 0x0F) + ((regs[3] >> 4) * 10);
-    tm_info.tm_mon  = (regs[4] & 0x0F) + ((regs[4] >> 4) * 10) - 1;
-    tm_info.tm_year = (regs[6] & 0x0F) + ((regs[6] >> 4) * 10) + 100;
+void DS1302_SetTimeValid(void)
+{
+	DS1302_StoreByte(DS1302_FLAG_ADDR, DS1302_FLAG_VALUE);
+}
 
-    return mktime(&tm_info);
+void DS1302_ClockHalt(uint8_t halt)
+{
+    uint8_t sec = DS1302_ReadReg(0x81); // читаем регистр секунд (чтение = 0x81)
+
+    sec &= 0x7F;
+
+    if(halt)
+    {
+        sec |= 0x80; // ставим бит CH (остановить)
+    }
+    else
+    {
+        sec &= ~0x80; // сбрасываем бит CH (запустить)
+    }
+
+    DS1302_WriteReg(0x80, sec); // пишем обратно (запись = 0x80)
 }

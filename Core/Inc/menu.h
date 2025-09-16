@@ -8,29 +8,43 @@
 #ifndef INC_MENU_H_
 #define INC_MENU_H_
 
+#include "stm32f1xx_hal.h"
+#include "encoder.h"
+#include "ds1302.h"
 #include "I2C_LCD.h"
 #include "encoder.h"
-#include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 
+#define BLINK_PERIOD_MS 500
 
 typedef enum{
+	MENU_CLOCK,
 	MENU_MAIN,
-	MENU_PLANT_SELECT,
-	MENU_PLANT_OPTIONS,
-	MENU_EDIT_NAME,
-	MENU_SOIL_MOISTURE,
-	MENU_LIGHT_HOURS,
-	MENU_ACTIVATE_PLANT
-}MenuState_t;
+	MENU_DATE_SETTINGS,
+	MENU_PLANT_ONE,
+	MENU_ADD_PLANT,
+	MENU_DELETE_PLANT,
+	MENU_EXIT
+}MenuState;
 
 typedef enum{
-	PLANT_1,
-	PLANT_2,
-	PLANT_3,
-	PLANT_4,
-	PLANT_COUNT
-}PlantType_t;
+	DATE_SETTINGS_HOUR,
+	DATE_SETTINGS_MINUTE,
+	DATE_SETTINGS_SECOND,
+	DATE_SETTINGS_DAY,
+	DATE_SETTINGS_MONTH,
+	DATE_SETTINGS_YEAR,
+	DATE_SETTINGS_WEEKDAY
+}DateSettings;
+
+typedef enum{
+	PLANT_SOIL_MOISTURE,
+	PLANT_SOIL_PH,
+	PLANT_DAYLIGHT,
+	PLANT_TEMPERATURE,
+	PLANT_IS_ACTIVE,
+}PlantSetttings;
 
 typedef struct{
 	char name[16];
@@ -39,30 +53,8 @@ typedef struct{
 	uint8_t plantIsActive;
 }PlantSettings_t;
 
+
 void MenuInit(void);
-
 void MenuUpdate(void);
-
-void MenuDisplay(void);
-
-MenuState_t MenuGetState(void);
-
-void MenuCreateNewPlant(void);
-
-void MenuEditPlantName(PlantType_t plant, const char* name);
-
-void MenuSetPlantActive(PlantType_t plant, uint8_t isActive);
-
-uint8 MenuIsPlantActive(PlantType_t plant);
-
-void MenuSaveSettings(void);
-
-void MenuLoadSettings(void);
-
-PlantType_t MenuGetSelectedPlant(void);
-
-PlantSettings_t* MenuGetPlantSettings(PlantType_t plant);
-
-void MenuSetPlantSettings(PlantType_t *plant);
 
 #endif /* INC_MENU_H_ */

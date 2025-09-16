@@ -1,0 +1,12 @@
+../Core/Src/menu.c:44:6:MenuInit	2
+../Core/Src/menu.c:64:13:MenuDrawPlantOne	1
+../Core/Src/menu.c:73:13:MenuDrawAddPlant	1
+../Core/Src/menu.c:82:13:MenuDrawDeletePlant	1
+../Core/Src/menu.c:91:6:MenuUpdate	30
+../Core/Src/menu.c:221:13:MenuDrawClock	3
+../Core/Src/menu.c:247:13:printTwoDigit	1
+../Core/Src/menu.c:254:13:MenuDrawDateSettings	3
+../Core/Src/menu.c:288:13:MenuDrawMainMenu	1
+../Core/Src/menu.c:299:13:blinkCursor	20
+../Core/Src/menu.c:346:13:clampTimeField	6
+../Core/Src/menu.c:359:13:handleButtonLongShort	9

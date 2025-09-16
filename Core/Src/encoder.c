@@ -1,13 +1,10 @@
-/*
- * encoder.c
- *
- *  Created on: Jul 4, 2025
- *      Author: DELL
- */
-
 #include "encoder.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdint.h>
+#include "stm32f1xx_hal.h"
+#include "main.h"
+#include "I2C_LCD.h"
 
 extern UART_HandleTypeDef huart1;
 static TIM_HandleTypeDef *encoderTim;
@@ -17,13 +14,18 @@ static EncoderState_t currentState = NO_ACTION;
 static uint32_t lastDebounceTime = 0;
 static const uint32_t debounceDelay = 50;
 
+// Фильтр вращения
+static int32_t accumulatedTicks = 0;
+static uint32_t lastRotateEventMs = 0;
+
 void EncoderInit(TIM_HandleTypeDef *htim)
 {
 	encoderTim = htim;
 	HAL_TIM_Encoder_Start(encoderTim, TIM_CHANNEL_ALL);
 	__HAL_TIM_SET_COUNTER(encoderTim, 0x7FFF);
 	lastCount = 0x7FFF;
-
+	accumulatedTicks = 0;
+	lastRotateEventMs = 0;
 }
 
 void EncoderUpdate(void)
@@ -37,23 +39,30 @@ void EncoderUpdate(void)
 	}
 
 	int32_t delta = currentCount - lastCount;
-
-	if(delta>0)
-	{
-		currentState = CLOCKWISE;
-		char msg[32];
-		snprintf(msg, 32, "Encoder CW: %ld\r\n",delta);
-		HAL_UART_Transmit(&huart1, (uint8_t*)msg, strlen(msg), HAL_MAX_DELAY);
-	}
-	else if(delta<0)
-	{
-		currentState = COUNTERCLOCKWISE;
-		char msg[32];
-		snprintf(msg, 32, "Encoder CCW: %ld\r\n", -delta);
-		HAL_UART_Transmit(&huart1 , (uint8_t*)msg, strlen(msg), HAL_MAX_DELAY);
-	}
-
 	lastCount = currentCount;
+
+	// аккумулируем тики
+	accumulatedTicks += delta;
+
+	uint32_t nowMs = HAL_GetTick();
+	if((nowMs - lastRotateEventMs) >= ENCODER_ROTATE_DEBOUNCE_MS)
+	{
+		if(accumulatedTicks >= ENCODER_COUNTS_PER_STEP)
+		{
+			currentState = CLOCKWISE;
+			lastRotateEventMs = nowMs;
+			accumulatedTicks = 0; // сбрасываем после события
+			// Отладка по UART (опц.)
+			// char msg[] = "Encoder CW\r\n"; HAL_UART_Transmit(&huart1,(uint8_t*)msg,strlen(msg),HAL_MAX_DELAY);
+		}
+		else if(accumulatedTicks <= -ENCODER_COUNTS_PER_STEP)
+		{
+			currentState = COUNTERCLOCKWISE;
+			lastRotateEventMs = nowMs;
+			accumulatedTicks = 0;
+			// char msg[] = "Encoder CCW\r\n"; HAL_UART_Transmit(&huart1,(uint8_t*)msg,strlen(msg),HAL_MAX_DELAY);
+		}
+	}
 
 	int buttonState = HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_5)
 			== GPIO_PIN_RESET ?1:0;
@@ -81,11 +90,19 @@ EncoderState_t EncoderGetState(void)
 
 int EncoderGetDelta(void)
 {
-	int32_t currentCount = __HAL_TIM_GET_COUNTER(encoderTim);
-	int32_t delta = (currentCount - lastCount)/4;
-	lastCount = currentCount;
-
-	return delta;
+	// Нормализуем до -1/0/1 на основе аккумулятора
+	int step = 0;
+	if(accumulatedTicks >= ENCODER_COUNTS_PER_STEP)
+	{
+		step = 1;
+		accumulatedTicks = 0;
+	}
+	else if(accumulatedTicks <= -ENCODER_COUNTS_PER_STEP)
+	{
+		step = -1;
+		accumulatedTicks = 0;
+	}
+	return step;
 }
 
 int EncoderGetButtonState(void)
@@ -96,4 +113,32 @@ int EncoderGetButtonState(void)
 void EncoderResetState(void)
 {
 	currentState = NO_ACTION;
+}
+
+void EncoderLCD_Test(void)
+{
+    EncoderUpdate();
+    EncoderState_t s = EncoderGetState();
+
+    if (s == CLOCKWISE)
+    {
+        I2C_LCD_Clear(I2C_LCD_1);
+        I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
+        I2C_LCD_WriteString(I2C_LCD_1, "ENC: CW");
+        EncoderResetState();
+    }
+    else if (s == COUNTERCLOCKWISE)
+    {
+        I2C_LCD_Clear(I2C_LCD_1);
+        I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
+        I2C_LCD_WriteString(I2C_LCD_1, "ENC: CCW");
+        EncoderResetState();
+    }
+    else if (s == BUTTON_PRESSED)
+    {
+        I2C_LCD_Clear(I2C_LCD_1);
+        I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
+        I2C_LCD_WriteString(I2C_LCD_1, "BTN Pressed");
+        EncoderResetState();
+    }
 }
