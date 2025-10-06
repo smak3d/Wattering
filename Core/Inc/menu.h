@@ -13,6 +13,7 @@
 #include "ds1302.h"
 #include "I2C_LCD.h"
 #include "encoder.h"
+#include "plant.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -22,8 +23,9 @@ typedef enum{
 	MENU_CLOCK,
 	MENU_MAIN,
 	MENU_DATE_SETTINGS,
-	MENU_PLANT_ONE,
 	MENU_ADD_PLANT,
+    MENU_PLANT_SETTINGS,
+	MENU_PLANT_LIST,
 	MENU_DELETE_PLANT,
 	MENU_EXIT
 }MenuState;
@@ -38,21 +40,82 @@ typedef enum{
 	DATE_SETTINGS_WEEKDAY
 }DateSettings;
 
-typedef enum{
-	PLANT_SOIL_MOISTURE,
-	PLANT_SOIL_PH,
-	PLANT_DAYLIGHT,
-	PLANT_TEMPERATURE,
-	PLANT_IS_ACTIVE,
-}PlantSetttings;
+
+typedef enum {
+    // Общие
+    PLANT_SETTINGS_NAME,
+    PLANT_SETTINGS_ID,
+    PLANT_SETTINGS_ACTIVE,
+
+    // Полив по таймеру
+    PLANT_SETTINGS_WORK_BY_TIMER,
+    PLANT_SETTINGS_WATERING_DURATION,
+    PLANT_SETTINGS_WATERING_FREQUENCY,
+
+    // Полив по датчику влажности
+    PLANT_SETTINGS_WORK_BY_MOISTURE_SENSOR,
+    PLANT_SETTINGS_CURRENT_MOISTURE,   // read-only
+    PLANT_SETTINGS_TARGET_MOISTURE,
+
+    // Освещение
+    PLANT_SETTINGS_DAYLIGHT_CONTROL,
+    PLANT_SETTINGS_LIGHT_START,
+    PLANT_SETTINGS_LIGHT_END,
+
+    // Температура воздуха
+    PLANT_SETTINGS_TEMPERATURE_CONTROL,
+    PLANT_SETTINGS_MIN_TEMP,
+    PLANT_SETTINGS_MAX_TEMP,
+
+	PLANT_SETTINGS_GIDROPONIC_MODE,
+
+    // pH регулирование
+    PLANT_SETTINGS_PH_CONTROL,
+    PLANT_SETTINGS_TARGET_PH,
+
+    // EC регулирование
+    PLANT_SETTINGS_EC_CONTROL,
+    PLANT_SETTINGS_TARGET_EC,
+
+    // Аэрация
+    PLANT_SETTINGS_AERATION_CONTROL,
+    PLANT_SETTINGS_AERATION_CONTINUOUS,
+    PLANT_SETTINGS_AERATION_DURATION,
+    PLANT_SETTINGS_AERATION_FREQUENCY,
+
+    // Уровень воды
+    PLANT_SETTINGS_WATERLEVEL_CONTROL,
+    PLANT_SETTINGS_MINIMAL_LEVEL_ALARM,
+    PLANT_SETTINGS_AUTO_REFILL,
+
+    // Температура раствора
+    PLANT_SETTINGS_SOLUTION_TEMPERATURE,
+    PLANT_SETTINGS_TARGET_SOLUTION_MIN_TEMP,
+    PLANT_SETTINGS_TARGET_SOLUTION_MAX_TEMP,
+
+    // УФ стерилизация
+    PLANT_SETTINGS_UV_STERILIZATION,
+    PLANT_SETTINGS_UV_CONTINUOUS,
+    PLANT_SETTINGS_UV_DURATION,
+    PLANT_SETTINGS_UV_FREQUENCY,
+
+    // UPS
+    PLANT_SETTINGS_UNINTERRUPTABLE_SUPPLY,
+    PLANT_SETTINGS_LOW_BATTERY_ALARM,
+    PLANT_SETTINGS_AUTO_SAFE_SHUTDOWN,
+
+    // Возврат назад
+    PLANT_SETTINGS_BACK
+} PlantSettings;
 
 typedef struct{
-	char name[16];
-	uint8_t soilMoisture; // moisture percentage
-	uint8_t lightHours;
-	uint8_t plantIsActive;
-}PlantSettings_t;
+	PlantSettings id;
+	const char *label;
+	bool (*isVisible)(Plant_t *plant);
+	void (*onEdit)(Plant_t *plant, int delta);
+	void (*onSelect)(Plant_t *plant);
 
+} PlantMenuItem;
 
 void MenuInit(void);
 void MenuUpdate(void);

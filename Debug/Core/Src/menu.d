@@ -25,7 +25,8 @@ Core/Src/menu.o: ../Core/Src/menu.c ../Core/Inc/menu.h \
  ../Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_hal_tim.h \
  ../Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_hal_tim_ex.h \
  ../Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_hal_uart.h \
- ../Core/Inc/encoder.h ../Core/Inc/ds1302.h ../Core/Inc/I2C_LCD.h
+ ../Core/Inc/encoder.h ../Core/Inc/ds1302.h ../Core/Inc/I2C_LCD.h \
+ ../Core/Inc/plant.h
 ../Core/Inc/menu.h:
 ../Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_hal.h:
 ../Core/Inc/stm32f1xx_hal_conf.h:
@@ -56,3 +57,4 @@ Core/Src/menu.o: ../Core/Src/menu.c ../Core/Inc/menu.h \
 ../Core/Inc/encoder.h:
 ../Core/Inc/ds1302.h:
 ../Core/Inc/I2C_LCD.h:
+../Core/Inc/plant.h:
