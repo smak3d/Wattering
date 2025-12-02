@@ -6,6 +6,7 @@
 "./Core/Src/encoder.o"
 "./Core/Src/main.o"
 "./Core/Src/menu.o"
+"./Core/Src/plant.o"
 "./Core/Src/stm32f1xx_hal_msp.o"
 "./Core/Src/stm32f1xx_it.o"
 "./Core/Src/syscalls.o"

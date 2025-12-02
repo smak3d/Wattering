@@ -24,9 +24,9 @@ typedef enum{
 	MENU_MAIN,
 	MENU_DATE_SETTINGS,
 	MENU_ADD_PLANT,
-    MENU_PLANT_SETTINGS,
 	MENU_PLANT_LIST,
 	MENU_DELETE_PLANT,
+    MENU_PLANT_SETTINGS,
 	MENU_EXIT
 }MenuState;
 
@@ -119,5 +119,31 @@ typedef struct{
 
 void MenuInit(void);
 void MenuUpdate(void);
+
+
+void MenuDrawClock(void);
+void MenuDrawDateSettings(void);
+void MenuDrawMainMenu(void);
+void MenuDrawPlantSettings(void);
+void MenuDrawAddPlant(void);
+void MenuDrawPlantList(uint8_t id, uint8_t listMenuId);
+void MenuDrawPlantListMenu(void);
+void MenuDrawEditName(void);
+void MenuDrawDeletePlant(uint8_t id);
+
+void MenuHandleClock(EncoderState_t s);
+void MenuHandleMain(EncoderState_t s);
+void MenuHandleDateSettings(EncoderState_t s);
+void MenuHandleAddPlant(EncoderState_t s);
+void MenuHandlePlantList(EncoderState_t s);
+void MenuDrawDeleteConfirm(uint8_t id, uint8_t yesSelected);
+void MenuHandlePlantSettings(EncoderState_t s);
+void MenuHandleDeletePlant(EncoderState_t s);
+
+void printTwoDigit(uint8_t val);
+void blinkCursor(uint32_t periodMs);
+void handleButtonLongShort(void);
+void clampTimeField(DateSettings field);
+int  encoderDelta(EncoderState_t s);
 
 #endif /* INC_MENU_H_ */
