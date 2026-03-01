@@ -12,7 +12,7 @@ static int32_t lastCount = 0;
 static int32_t lastButtonState = 0;
 static EncoderState_t currentState = NO_ACTION;
 static uint32_t lastDebounceTime = 0;
-static const uint32_t debounceDelay = 50;
+static const uint32_t debounceDelay = 10;
 
 // Фильтр вращения
 static int32_t accumulatedTicks = 0;

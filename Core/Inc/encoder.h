@@ -9,7 +9,7 @@
 #define ENCODER_COUNTS_PER_STEP	2	/* тиков энкодера на один логический шаг */
 #endif
 #ifndef ENCODER_ROTATE_DEBOUNCE_MS
-#define ENCODER_ROTATE_DEBOUNCE_MS	30	/* минимальный интервал между событиями поворота */
+#define ENCODER_ROTATE_DEBOUNCE_MS	10	/* минимальный интервал между событиями поворота */
 #endif
 
 typedef enum 

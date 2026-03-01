@@ -37,8 +37,6 @@ Plant_t tmpPlant = {
 };
 
 
-
-
 // plantMenu
 void PlantAddToList(Plant_t *src, Plant_t *list, uint8_t *count)
 {
@@ -72,8 +70,6 @@ bool PlantIsSolTemp(Plant_t *p){return p->solutionTemperature;}
 bool PlantIsUVSterilization(Plant_t *p){return p->uvSterilization;}
 bool PlantIsUSuply(Plant_t *p){return p->UPSupply;}
 
-// plantMenuHandlers
-void PlantToggleBool(bool *flag){*flag =!(*flag);}
 
 void PlantSetName(Plant_t *p, int delta)
 {
@@ -98,50 +94,6 @@ void PlantSetName(Plant_t *p, int delta)
     plantDirty = 1;
 }
 
-void PlantSetDuration(Plant_t *p , int delta)
-{
-	if(p->wateringDuration + delta < 60 && p->wateringDuration + delta >= 0)
-		p->wateringDuration += delta;
-}
-void PlantSetFrequency(Plant_t*p, int delta)
-{
-	if (p-> wateringFrequency + delta < 168 && p->wateringFrequency + delta >= 0)
-		p->wateringFrequency += delta;
-}
-
-void PlantSetTargetMoisture(Plant_t *p, int delta) {p->targetMoisture +=delta;}
-void PlantSetLightStart(Plant_t *p, int delta) {p->lightStart = (p->lightStart + delta) % 24;}
-void PlantSetLightEnd(Plant_t *p, int delta){p->lightEnd = (p->lightEnd + delta) % 24;}
-void PlantSetMinTemp(Plant_t *p, int delta){p->minTemp += delta;}
-void PlantSetMaxTemp(Plant_t *p, int delta){p->maxTemp += delta;}
-void PlantSetTargetPH(Plant_t *p, int delta){p->targetPH += 0.1f*delta;}
-void PlantSetTargetEC(Plant_t *p, int delta){p->targetEC += 0.1f*delta;}
-void PlantSetAerationDuration(Plant_t *p, int delta){p->aerationDuration += delta;}
-void PlantSetAerationFrequency(Plant_t *p, int delta){p->aerationFrequency += delta;}
-void PlantSetTargetSolMin(Plant_t *p, int delta){p->targetMinTemp += delta;}
-void PlantSetTargetSolMax(Plant_t *p, int delta){p->targetMaxTemp += delta;}
-void PlantSetUVDuration(Plant_t *p, int delta){p->sterilizationDuration += delta;}
-void PlantSetUVFrequency(Plant_t *p, int delta){p->sterilizationFrequency += delta;}
-
-void PlantToggleWorkByTimer(Plant_t *p , int d) {if(d) PlantToggleBool(&p->workByTimer);}
-void PlantToggleWorkByMoisture(Plant_t *p, int d){if(d) PlantToggleBool(&p->workByMoistureSensor);}
-void PlantToggleDaylight(Plant_t *p, int d){if(d)PlantToggleBool(&p->daylightControl);}
-void PlantToggleTempControl(Plant_t *p, int d){if(d)PlantToggleBool(&p->temperatureControl);}
-void PlantTogglePHControl(Plant_t *p , int d){if(d)PlantToggleBool(&p->pHControl);}
-void PlantToggleECControl(Plant_t *p, int d){if(d)PlantToggleBool(&p->ecControl);}
-void PlantToggleAeration(Plant_t *p, int d){if(d)PlantToggleBool(&p->aerationControl);}
-void PlantToggleAerationMode(Plant_t *p, int d){if(d)PlantToggleBool(&p->aerationContinuous);}
-void PlantToggleWaterLevel(Plant_t *p, int d){if(d)PlantToggleBool(&p->waterLevelControl);}
-void PlantToggleMinLevelAlarm(Plant_t *p, int d){if(d)PlantToggleBool(&p->minimalLevelAlarm);}
-void PlantToggleAutoRefill(Plant_t *p, int d){if(d)PlantToggleBool(&p->autoRefill);}
-void PlantToggleSolTemp(Plant_t *p, int d){if(d)PlantToggleBool(&p->solutionTemperature);}
-void PlantToggleUV(Plant_t *p, int d){if(d)PlantToggleBool(&p->uvSterilization);}
-void PlantToggleUVMode(Plant_t *p, int d){if(d)PlantToggleBool(&p->modeSterillizationContinuous);}
-void PlantToggleUPS(Plant_t *p, int d){if(d)PlantToggleBool(&p->UPSupply);}
-void PlantToggleLowBatt(Plant_t *p, int d){if(d)PlantToggleBool(&p->lowBatteryAlarm);}
-void PlantToggleSafeShutdown(Plant_t *p, int d){if(d)PlantToggleBool(&p->autoSafeShutdown);}
-void PlantToggleActive(Plant_t *p, int d){if(d)PlantToggleBool(&p->plantIsActive);}
-void PlantToggleGidroponicMode(Plant_t *p, int d){if(d)PlantToggleBool(&p->gidroponicMode);}
 void PlantBackToMain(Plant_t *plant)
 {
 	(void)plant;

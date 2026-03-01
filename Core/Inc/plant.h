@@ -83,44 +83,8 @@ bool PlantIsSolTemp(Plant_t *p);
 bool PlantIsUVSterilization(Plant_t *p);
 bool PlantIsUSuply(Plant_t *p);
 
-void PlantToggleBool(bool *flag);
 
 void PlantSetName(Plant_t *p, int delta);
-void PlantSetDuration(Plant_t *p , int delta);
-void PlantSetFrequency(Plant_t*p, int delta);
-void PlantSetTargetMoisture(Plant_t *p, int delta);
-void PlantSetLightStart(Plant_t *p, int delta);
-void PlantSetLightEnd(Plant_t *p, int delta);
-void PlantSetMinTemp(Plant_t *p, int delta);
-void PlantSetMaxTemp(Plant_t *p, int delta);
-void PlantSetTargetPH(Plant_t *p, int delta);
-void PlantSetTargetEC(Plant_t *p, int delta);
-void PlantSetAerationDuration(Plant_t *p, int delta);
-void PlantSetAerationFrequency(Plant_t *p, int delta);
-void PlantSetTargetSolMin(Plant_t *p, int delta);
-void PlantSetTargetSolMax(Plant_t *p, int delta);
-void PlantSetUVDuration(Plant_t *p, int delta);
-void PlantSetUVFrequency(Plant_t *p, int delta);
-
-void PlantToggleWorkByTimer(Plant_t *p , int d);
-void PlantToggleWorkByMoisture(Plant_t *p, int d);
-void PlantToggleDaylight(Plant_t *p, int d);
-void PlantToggleTempControl(Plant_t *p, int d);
-void PlantTogglePHControl(Plant_t *p , int d);
-void PlantToggleECControl(Plant_t *p, int d);
-void PlantToggleAeration(Plant_t *p, int d);
-void PlantToggleAerationMode(Plant_t *p, int d);
-void PlantToggleWaterLevel(Plant_t *p, int d);
-void PlantToggleMinLevelAlarm(Plant_t *p, int d);
-void PlantToggleAutoRefill(Plant_t *p, int d);
-void PlantToggleSolTemp(Plant_t *p, int d);
-void PlantToggleUV(Plant_t *p, int d);
-void PlantToggleUVMode(Plant_t *p, int d);
-void PlantToggleUPS(Plant_t *p, int d);
-void PlantToggleLowBatt(Plant_t *p, int d);
-void PlantToggleSafeShutdown(Plant_t *p, int d);
-void PlantToggleActive(Plant_t *p, int d);
-void PlantToggleGidroponicMode(Plant_t *p, int d);
 void PlantBackToMain(Plant_t *plant);
 
 #endif

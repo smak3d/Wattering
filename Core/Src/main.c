@@ -125,8 +125,6 @@ int main(void)
   while (1)
   {
 	  MenuUpdate();
-	  //EncoderLCD_Test();
-	  DELAY_MS(30);
   }
   /* USER CODE END 3 */
 }

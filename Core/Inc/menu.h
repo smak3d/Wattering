@@ -16,8 +16,25 @@
 #include "plant.h"
 #include <stdint.h>
 #include <string.h>
+#include <stddef.h>
 
 #define BLINK_PERIOD_MS 500
+
+#define ITEM_BOOL(id, txt, vis, field) \
+	{id, txt, vis, TYPE_BOOL, offsetof(Plant_t, field), 0, 0, 0, NULL}
+#define ITEM_U8(id, txt, vis, field, min, max, step) \
+	{id, txt, vis, TYPE_UINT8, offsetof(Plant_t, field), min, max, step, NULL}
+#define ITEM_FLOAT(id, txt, vis, field, min, max, step) \
+	{id, txt, vis, TYPE_FLOAT, offsetof(Plant_t, field), min, max, step, NULL}
+
+typedef enum{
+	TYPE_NONE,
+	TYPE_BOOL,
+	TYPE_UINT8,
+	TYPE_INT8,
+	TYPE_FLOAT,
+	TYPE_STRING
+}ItemType;
 
 typedef enum{
 	MENU_CLOCK,
@@ -111,9 +128,15 @@ typedef enum {
 typedef struct{
 	PlantSettings id;
 	const char *label;
+
 	bool (*isVisible)(Plant_t *plant);
-	void (*onEdit)(Plant_t *plant, int delta);
-	void (*onSelect)(Plant_t *plant);
+
+	ItemType type;  //DataType
+	size_t offset;	//offset in Plant_t
+
+	float minVal;
+	float maxVal;
+	float step;
 
 } PlantMenuItem;
 
