@@ -6,38 +6,11 @@
  */
 
 #include "plant.h"
-#include "menu.h"
-
-extern uint8_t nameCharIdx;
-extern uint8_t plantDirty;
-extern MenuState currentMenu;
 
 // initalize temp structure
-Plant_t tmpPlant = {
-	.isNamed = false,
-	.name = "Unnamed",
-	.plantIsActive = false,
-	.workByTimer = false,
-	.workByMoistureSensor = false,
-	.daylightControl = false,
-	.temperatureControl = false,
-	.gidroponicMode = false,
-	.pHControl = false,
-	.ecControl = false,
-	.aerationControl = false,
-	.aerationContinuous = false,
-	.waterLevelControl = false,
-	.minimalLevelAlarm = false,
-	.autoRefill = false,
-	.solutionTemperature = false,
-	.uvSterilization = false,
-	.UPSupply = false,
-	.lowBatteryAlarm = false,
-	.autoSafeShutdown = false
-};
+Plant_t tmpPlant = {0};
 
-
-// plantMenu
+// plantMenu возможно тоже нахер от сюда
 void PlantAddToList(Plant_t *src, Plant_t *list, uint8_t *count)
 {
 	list[*count] = *src;
@@ -51,57 +24,48 @@ void PlantDeleteFromList(int index, Plant_t *list, uint8_t *count)
 	(*count)--;
 }
 
-bool PlantIsVisible(Plant_t *p){return true;}
-bool PlantIsWorkByTimer(Plant_t *p){return p->workByTimer;}
-bool PlantIsTempControl(Plant_t *p){return p->temperatureControl;}
-bool PlantIsMoisture(Plant_t *p){return p->workByMoistureSensor;}
-bool PlantIsDaylightControl(Plant_t *p){return p->daylightControl;}
-bool PlantIsActive(Plant_t *p){return p->plantIsActive;}
 
-// gidroponic
-bool PlantIsGidroponicMode(Plant_t *p){return p->gidroponicMode;}
-bool PlantIsPHControl(Plant_t *p){return p->pHControl;}
-bool PlantIsECControl(Plant_t *p){return p->ecControl;}
-bool PlantIsAeration(Plant_t *p){return p->aerationControl;}
-bool PlantIsAerationContinuous(Plant_t *p){return p->aerationContinuous;}
-bool PlantIsWaterLevel(Plant_t *p){return p->waterLevelControl;}
-bool PlantIsSterilizationContinuous(Plant_t *p){return p-> modeSterillizationContinuous;}
-bool PlantIsSolTemp(Plant_t *p){return p->solutionTemperature;}
-bool PlantIsUVSterilization(Plant_t *p){return p->uvSterilization;}
-bool PlantIsUSuply(Plant_t *p){return p->UPSupply;}
+bool PlantIsVisible(const Plant_t *p){return true;}
 
 
-void PlantSetName(Plant_t *p, int delta)
+bool PlantGetFlag(const Plant_t *p, PlantFlags_t flag)
 {
-    char *name = p->name;
-    if (nameCharIdx >= 15) nameCharIdx = 15;
-
-    char current = name[nameCharIdx];
-    if (current == 0 || current < ' ') current = 'A';
-
-    if (delta > 0) {
-        if (current == 'Z') current = 'A';
-        else current++;
-    } else if (delta < 0) {
-        if (current == 'A') current = 'Z';
-        else current--;
-    }
-
-    name[nameCharIdx] = current;
-    name[nameCharIdx + 1] = 0;
-
-    // Mark that plant has been modified
-    plantDirty = 1;
+	return (p->flags & flag) !=0;
 }
 
-void PlantBackToMain(Plant_t *plant)
+void PlantSetFlag(Plant_t *p, PlantFlags_t flag, bool enable)
 {
-	(void)plant;
-
-	currentMenu = MENU_MAIN;
-	I2C_LCD_Clear(I2C_LCD_1);
-	MenuDrawMainMenu();
+	if(enable)
+		p->flags |= flag;
+	else
+		p->flags &= ~flag;
 }
+
+void PlantSetName(Plant_t *p, const char *name)
+{
+	if(!p || !name)
+		return;
+
+	strncpy(p->name, name, PLANT_NAME_MAX_LEN);
+	p->name[PLANT_NAME_MAX_LEN - 1] = '\0';
+
+	if(p->name[0] != '\0')
+		p->flags |= PLANT_FLAG_IS_NAMED;
+	else
+		p->flags &= ~PLANT_FLAG_IS_NAMED;
+
+}
+
+bool PlantIsNamed(const Plant_t*p){return p->flags & PLANT_FLAG_IS_NAMED;}
+bool PlantIsActive(const Plant_t *p){return p->flags & PLANT_FLAG_IS_ACTIVE;}
+
+bool PlantIsWorkByTimer(const Plant_t *p){return PlantGetFlag(p, PLANT_FLAG_WORK_BY_TIMER);}
+bool PlantIsPHControl(const Plant_t *p){return PlantGetFlag(p, PLANT_FLAG_PH_CONTROL);}
+
+
+
+
+
 
 
 

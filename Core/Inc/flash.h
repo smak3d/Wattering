@@ -23,7 +23,6 @@
 
 #define FLASH_BASE_ADDR 0X08000000UL
 #define FLASH_TOTAL_SIZE (64UL * 1024UL)
-#define FLASH_PAGE_SIZE 1024UL
 #define FLASH_END_ADDR (FLASH_BASE_ADDR + FLASH_TOTAL_SIZE)
 #define FLASH_PAGE_COUNT (FLASH_TOTAL_SIZE/FLASH_PAGE_SIZE)
 
@@ -39,21 +38,16 @@
 #define PLANT_RECORD_PER_PAGE  FLASH_PAGE_SIZE / PLANT_RECORD_SIZE
 #define LOG_RECORD_PER_PAGE FLASH_PAGE_SIZE / LOG_RECORD_SIZE
 
-#define CRC32_POLYNOMINAL	  0XEDB88320UL
-#define CRC32_INITIAL_VALUE	  0XFFFFFFFFUL
-#define CRC32_FINAL_XOR_VALUE 0XFFFFFFFFUL
-#define CRC32_WIDTH 8U
-
 typedef struct
 {
     uint32_t magic;
     uint32_t version;
-    uint16_t activeMask;
+    uint32_t activeMask;
     uint32_t plantVersion[STRUCT_COUNT];
     uint32_t crc;
 } AddressRecord_t;
 
-typedef struct
+typedef struct __attribute__((aligned(4)))
 {
     uint32_t magic;
     uint32_t version;
@@ -68,12 +62,15 @@ bool FlashReadPlant(uint8_t plantIndex, Plant_t *outLatest);
 bool FlashWritePlant(uint8_t plantIndex, Plant_t *data);
 bool FlashDeletePlant(uint8_t plantIndex);
 
-void FlashCRC_Init(void);
-uint32_t FlashCRC_Calc(const void *data, uint32_t length);
+static inline uint32_t FlashGetPlantPageAddress(uint32_t index)
+{
+	return FLASH_STORAGE_BASE + (index * FLASH_PAGE_SIZE);
+}
 
-static inline uint32_t FlashGetPlantPageAddress(uint32_t index);
-static inline uint32_t FlashGetLogPageAddress(void);
-
+static inline uint32_t FlashGetLogPageAddress(void)
+{
+	return FLASH_STORAGE_BASE + (LOG_PAGE_INDEX * FLASH_PAGE_SIZE);
+}
 
 
 #endif /* INC_FLASH_H_ */

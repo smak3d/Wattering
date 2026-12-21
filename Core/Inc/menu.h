@@ -20,12 +20,13 @@
 
 #define BLINK_PERIOD_MS 500
 
-#define ITEM_BOOL(id, txt, vis, field) \
-	{id, txt, vis, TYPE_BOOL, offsetof(Plant_t, field), 0, 0, 0, NULL}
+// TYPE_BOOL хранит в offset номер флага PLANT_FLAG_* (bool-поля переехали в Plant_t.flags)
+#define ITEM_BOOL(id, txt, vis, flag) \
+	{id, txt, vis, TYPE_BOOL, (size_t)(flag), 0, 0, 0}
 #define ITEM_U8(id, txt, vis, field, min, max, step) \
-	{id, txt, vis, TYPE_UINT8, offsetof(Plant_t, field), min, max, step, NULL}
+	{id, txt, vis, TYPE_UINT8, offsetof(Plant_t, field), min, max, step}
 #define ITEM_FLOAT(id, txt, vis, field, min, max, step) \
-	{id, txt, vis, TYPE_FLOAT, offsetof(Plant_t, field), min, max, step, NULL}
+	{id, txt, vis, TYPE_FLOAT, offsetof(Plant_t, field), min, max, step}
 
 typedef enum{
 	TYPE_NONE,
@@ -71,55 +72,36 @@ typedef enum {
 
     // Полив по датчику влажности
     PLANT_SETTINGS_WORK_BY_MOISTURE_SENSOR,
-    PLANT_SETTINGS_CURRENT_MOISTURE,   // read-only
-    PLANT_SETTINGS_TARGET_MOISTURE,
 
     // Освещение
     PLANT_SETTINGS_DAYLIGHT_CONTROL,
-    PLANT_SETTINGS_LIGHT_START,
-    PLANT_SETTINGS_LIGHT_END,
 
     // Температура воздуха
     PLANT_SETTINGS_TEMPERATURE_CONTROL,
-    PLANT_SETTINGS_MIN_TEMP,
-    PLANT_SETTINGS_MAX_TEMP,
 
 	PLANT_SETTINGS_GIDROPONIC_MODE,
 
-    // pH регулирование
-    PLANT_SETTINGS_PH_CONTROL,
+    // pH раствора
     PLANT_SETTINGS_TARGET_PH,
 
     // EC регулирование
     PLANT_SETTINGS_EC_CONTROL,
-    PLANT_SETTINGS_TARGET_EC,
 
     // Аэрация
     PLANT_SETTINGS_AERATION_CONTROL,
-    PLANT_SETTINGS_AERATION_CONTINUOUS,
-    PLANT_SETTINGS_AERATION_DURATION,
-    PLANT_SETTINGS_AERATION_FREQUENCY,
 
     // Уровень воды
     PLANT_SETTINGS_WATERLEVEL_CONTROL,
-    PLANT_SETTINGS_MINIMAL_LEVEL_ALARM,
     PLANT_SETTINGS_AUTO_REFILL,
 
     // Температура раствора
     PLANT_SETTINGS_SOLUTION_TEMPERATURE,
-    PLANT_SETTINGS_TARGET_SOLUTION_MIN_TEMP,
-    PLANT_SETTINGS_TARGET_SOLUTION_MAX_TEMP,
 
     // УФ стерилизация
     PLANT_SETTINGS_UV_STERILIZATION,
-    PLANT_SETTINGS_UV_CONTINUOUS,
-    PLANT_SETTINGS_UV_DURATION,
-    PLANT_SETTINGS_UV_FREQUENCY,
 
     // UPS
     PLANT_SETTINGS_UNINTERRUPTABLE_SUPPLY,
-    PLANT_SETTINGS_LOW_BATTERY_ALARM,
-    PLANT_SETTINGS_AUTO_SAFE_SHUTDOWN,
 
     // Возврат назад
     PLANT_SETTINGS_BACK
@@ -129,7 +111,7 @@ typedef struct{
 	PlantSettings id;
 	const char *label;
 
-	bool (*isVisible)(Plant_t *plant);
+	bool (*isVisible)(const Plant_t *plant);
 
 	ItemType type;  //DataType
 	size_t offset;	//offset in Plant_t
@@ -143,13 +125,14 @@ typedef struct{
 void MenuInit(void);
 void MenuUpdate(void);
 
-
 void MenuDrawClock(void);
 void MenuDrawDateSettings(void);
 void MenuDrawMainMenu(void);
 void MenuDrawPlantSettings(void);
 void MenuDrawAddPlant(void);
 void MenuDrawPlantList(uint8_t id, uint8_t listMenuId);
+void MenuDrawPlantName(uint8_t id);
+void MenuEditName(Plant_t *p, int delta);
 void MenuDrawPlantListMenu(void);
 void MenuDrawEditName(void);
 void MenuDrawDeletePlant(uint8_t id);
@@ -161,6 +144,7 @@ void MenuHandleAddPlant(EncoderState_t s);
 void MenuHandlePlantList(EncoderState_t s);
 void MenuDrawDeleteConfirm(uint8_t id, uint8_t yesSelected);
 void MenuHandlePlantSettings(EncoderState_t s);
+
 void MenuHandleDeletePlant(EncoderState_t s);
 
 void printTwoDigit(uint8_t val);

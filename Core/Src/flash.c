@@ -1,27 +1,31 @@
 #include "flash.h"
 
-CRC_HandleTypeDef hcrc;
+extern CRC_HandleTypeDef hcrc;
 
 bool FlashReadLog(AddressRecord_t *outLatest)
 {
 	uint32_t baseAddress = FlashGetLogPageAddress();
 	uint32_t latestVersion = 0;
 
-	uint32_t address = 0;
 	AddressRecord_t record;
 	bool found = false;
 
+	uint32_t dataLength = (sizeof(AddressRecord_t) - sizeof(uint32_t))/4;
+
 	for(int i = 0; i < LOG_RECORD_PER_PAGE; i++)
 	{
-		address = baseAddress + i * LOG_RECORD_SIZE;
+		uint32_t address = baseAddress + i * LOG_RECORD_SIZE;
 		memcpy(&record, (const void*)address, LOG_RECORD_SIZE);
 
 		if(record.magic != LOG_MAGIC)
-		{
 			continue;
-		}
 
-	//	if(crc32(record))
+		__HAL_CRC_DR_RESET(&hcrc);
+
+		uint32_t calculated = HAL_CRC_Calculate(&hcrc, (uint32_t*)&record, dataLength);
+
+		if(calculated != record.crc)
+			continue;
 
 		if(record.version >= latestVersion)
 		{
@@ -35,13 +39,25 @@ bool FlashReadLog(AddressRecord_t *outLatest)
 
 }
 
-static inline uint32_t FlashGetPlantPageAddress(uint32_t index)
+bool FlashWriteLog(const AddressRecord_t *table)
 {
-	return FLASH_STORAGE_BASE + (index * FLASH_PAGE_SIZE);
+
 }
 
-static inline uint32_t FlashGetLogPageAddress(void)
+
+bool FlashReadPlant(uint8_t plantIndex, Plant_t *outLatest)
 {
-	return FLASH_STORAGE_BASE + (LOG_PAGE_INDEX * FLASH_PAGE_SIZE);
+
 }
 
+bool FlashWritePlant(uint8_t plantIndex, Plant_t *data)
+{
+
+
+
+}
+
+bool FlashDeletePlant(uint8_t plantIndex)
+{
+
+}

@@ -5,6 +5,7 @@
  *      Author: DELL
  */
 #include "menu.h"
+#include <stdio.h>
 
 MenuState currentMenu = MENU_CLOCK;
 static DateSettings currentDateSettings = DATE_SETTINGS_HOUR;
@@ -46,13 +47,14 @@ static uint32_t btnPressStartMs = 0;
 static uint8_t btnLongReported = 0;
 static const uint32_t longPressMs = 1000;
  
+//пересмотреть саму необходимость работы с такой вот непонятной хуйнёй и для начала написать что попроще
 static const PlantMenuItem plantMenu[] = {
-    // Имя - особый случай, используем customHandler
-    {PLANT_SETTINGS_NAME, "Name:", PlantIsVisible, TYPE_STRING, offsetof(Plant_t, name), 0, 0, 0, PlantSetName},
+    // Имя - особый случай, редактируется посимвольно через MenuEditName
+    {PLANT_SETTINGS_NAME, "Name:", PlantIsVisible, TYPE_STRING, offsetof(Plant_t, name), 0, 0, 0},
 
-    // Булевы значения - теперь одной строкой!
-    ITEM_BOOL(PLANT_SETTINGS_ACTIVE, "Active:", PlantIsVisible, plantIsActive),
-    ITEM_BOOL(PLANT_SETTINGS_WORK_BY_TIMER, "Timer Mode:", PlantIsVisible, workByTimer),
+    // Булевы значения - теперь одной строкой! (хранятся в Plant_t.flags)
+    ITEM_BOOL(PLANT_SETTINGS_ACTIVE, "Active:", PlantIsVisible, PLANT_FLAG_IS_ACTIVE),
+    ITEM_BOOL(PLANT_SETTINGS_WORK_BY_TIMER, "Timer Mode:", PlantIsVisible, PLANT_FLAG_WORK_BY_TIMER),
 
     // Числа - указываем лимиты прямо здесь
     ITEM_U8(PLANT_SETTINGS_WATERING_DURATION, "Duration:", PlantIsWorkByTimer, wateringDuration, 0, 60, 1),
@@ -62,7 +64,7 @@ static const PlantMenuItem plantMenu[] = {
     ITEM_FLOAT(PLANT_SETTINGS_TARGET_PH, "Target pH:", PlantIsPHControl, targetPH, 4.0, 9.0, 0.1),
 
     // Кнопка выхода (без данных)
-    {PLANT_SETTINGS_BACK, "Back", PlantIsVisible, TYPE_NONE, 0, 0, 0, 0, PlantBackToMain}
+    {PLANT_SETTINGS_BACK, "Back", PlantIsVisible, TYPE_NONE, 0, 0, 0, 0}
 };
 
 static const uint8_t plantMenuSize = sizeof(plantMenu)/sizeof(plantMenu[0]);
@@ -77,10 +79,10 @@ void getValueStr(const PlantMenuItem *item, Plant_t *p, char *buff)
 
 	switch(item->type)
 	{
-		case TYPE_BOOL: sprintf(buff, "%s", (*(bool*)ptr) ? "yes" : "no");break;
+		case TYPE_BOOL: sprintf(buff, "%s", PlantGetFlag(p, (PlantFlags_t)item->offset) ? "yes" : "no");break;
 		case TYPE_UINT8: sprintf(buff, "%d", *(uint8_t*)ptr); break;
 		case TYPE_INT8: sprintf(buff, "%d", *(int8_t*)ptr); break;
-		case TYPE_FLOAT: sprint(buff, "%1f", *(float*)ptr); break;
+		case TYPE_FLOAT: sprintf(buff, "%1f", *(float*)ptr); break;
 		case TYPE_STRING: sprintf(buff, "%s", (char*)ptr); break;
 		default: buff[0] = 0;
 	}
@@ -92,8 +94,8 @@ void changeValue(const PlantMenuItem *item, Plant_t *p, int delta)
 
 	if(item->type == TYPE_BOOL)
 	{
-		bool *val = (bool*)ptr;
-		*val = !(*val);
+		PlantFlags_t flag = (PlantFlags_t)item->offset;
+		PlantSetFlag(p, flag, !PlantGetFlag(p, flag));
 	}
 	else if(item->type == TYPE_UINT8)
 	{
@@ -160,7 +162,7 @@ void MenuDrawEditName(void)
     // Handle encoder rotation for character editing
     if (editDelta != 0)
     {
-        PlantSetName(&plantList[editedPlantId], editDelta);
+        MenuEditName(&plantList[editedPlantId], editDelta);
         editDelta = 0;
     }
     
@@ -477,10 +479,9 @@ void MenuHandleAddPlant(EncoderState_t s)
     	    {
     	    	// в массив помещаем временный экземпляр
     	    	snprintf(tmpPlant.name, sizeof(tmpPlant.name), "Unnamed%d", listCount);
-    	    	PlantAddToList(&tmpPlant,&plantList, listCount);
+    	    	PlantAddToList(&tmpPlant, plantList, &listCount);
     	    	   plantMenuIndex = 0;
     	    	   nameCharIdx = 0;
-    	    	   listCount++;
     	    	   I2C_LCD_Clear(I2C_LCD_1);
     	    	newPlantCreated = 1;
     	    	currentMenu = MENU_PLANT_SETTINGS;
@@ -507,6 +508,30 @@ void MenuDrawPlantName(uint8_t id)
 
     I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
     I2C_LCD_WriteString(I2C_LCD_1, plantList[id].name);
+}
+
+void MenuEditName(Plant_t *p, int delta)
+{
+    char *name = p->name;
+
+    if (nameCharIdx >= 15)
+        nameCharIdx = 15;
+
+    char current = name[nameCharIdx];
+
+    if (current == 0 || current < ' ')
+        current = 'A';
+
+    if (delta > 0)
+        current = (current == 'Z') ? 'A' : current++;
+    else if (delta < 0)
+        current = (current == 'A') ? 'Z' : current--;
+
+    name[nameCharIdx] = current;
+    name[nameCharIdx + 1] = 0;
+
+    plantDirty = 1;
+
 }
 
 void MenuDrawPlantListMenu(void)
