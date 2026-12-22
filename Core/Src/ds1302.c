@@ -153,3 +153,19 @@ void DS1302_ClockHalt(uint8_t halt)
 
     DS1302_WriteReg(0x80, sec); // пишем обратно (запись = 0x80)
 }
+
+void DS1302_ConfigureTime(DateTime_t *dt)
+{
+    DS1302_WriteReg(DS1302_WP, 0X00);
+    DS1302_ClockHalt(STOP);
+    DS1302_SetTime(dt);
+    DS1302_ClockHalt(START);
+    DateTime_t verify;
+    DS1302_GetTime(&verify);
+
+    if (memcmp(dt, &verify, sizeof(DateTime_t)) == 0)
+    {
+        DS1302_SetTimeValid();
+    }
+
+}

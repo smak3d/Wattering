@@ -2,6 +2,7 @@
 #define DS1302_H
 
 #include "stm32f1xx_hal.h"
+#include "string.h"
 
 // ==== Пины для DS1302 (настраивай под свой проект) ====
 #define DS1302_SCLK_PORT   GPIOA
@@ -59,5 +60,6 @@ uint8_t DS1302_IsTimeValid(void);
 void DS1302_SetTimeValid(void);
 
 void DS1302_ClockHalt(uint8_t halt);
+void DS1302_ConfigureTime(DateTime_t *dt);
 
 #endif

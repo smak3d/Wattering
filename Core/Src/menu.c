@@ -159,13 +159,6 @@ void MenuDrawEditName(void)
     
 
 
-    // Handle encoder rotation for character editing
-    if (editDelta != 0)
-    {
-        MenuEditName(&plantList[editedPlantId], editDelta);
-        editDelta = 0;
-    }
-    
     // Redraw only if name changed or cursor position changed
     if (strcmp(lastName, plantList[editedPlantId].name) != 0 || lastCharIdx != nameCharIdx)
     {
@@ -523,9 +516,9 @@ void MenuEditName(Plant_t *p, int delta)
         current = 'A';
 
     if (delta > 0)
-        current = (current == 'Z') ? 'A' : current++;
+        current = (current == 'Z') ? 'A' : (char)(current + 1);
     else if (delta < 0)
-        current = (current == 'A') ? 'Z' : current--;
+        current = (current == 'Z') ? 'A' : (char)(current - 1);
 
     name[nameCharIdx] = current;
     name[nameCharIdx + 1] = 0;
@@ -697,7 +690,7 @@ void MenuHandlePlantSettings(EncoderState_t s)
 	{
 		if(inPlantNameEdit)
 		{
-	         editDelta += delta;
+	         MenuEditName(&plantList[editedPlantId], delta);
 	         MenuDrawEditName();
 	    }
 		else if(inValueEdit)
@@ -718,7 +711,17 @@ void MenuHandlePlantSettings(EncoderState_t s)
         EncoderResetState();
         if(inPlantNameEdit)
         {
-            if(nameCharIdx < 15)
+            char *name = plantList[editedPlantId].name;
+            bool isEmpty = (name[0] == '\0');
+
+            if (name[nameCharIdx] == ' ' || isEmpty)
+            {
+                inPlantNameEdit = false;
+                if (!isEmpty)
+                    plantDirty = 1;
+                MenuDrawPlantSettings();
+            }
+            else if (nameCharIdx < 15)
             {
                 nameCharIdx++;
                 MenuDrawEditName();
