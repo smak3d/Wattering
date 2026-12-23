@@ -11,14 +11,13 @@
 #include "stm32f1xx_hal.h"
 #include "encoder.h"
 #include "ds1302.h"
+#include "time_settings.h"
 #include "I2C_LCD.h"
 #include "encoder.h"
 #include "plant.h"
 #include <stdint.h>
 #include <string.h>
 #include <stddef.h>
-
-#define BLINK_PERIOD_MS 500
 
 // TYPE_BOOL хранит в offset номер флага PLANT_FLAG_* (bool-поля переехали в Plant_t.flags)
 #define ITEM_BOOL(id, txt, vis, flag) \
@@ -47,16 +46,6 @@ typedef enum{
     MENU_PLANT_SETTINGS,
 	MENU_EXIT
 }MenuState;
-
-typedef enum{
-	DATE_SETTINGS_HOUR,
-	DATE_SETTINGS_MINUTE,
-	DATE_SETTINGS_SECOND,
-	DATE_SETTINGS_DAY,
-	DATE_SETTINGS_MONTH,
-	DATE_SETTINGS_YEAR,
-	DATE_SETTINGS_WEEKDAY
-}DateSettings;
 
 
 typedef enum {
@@ -126,7 +115,6 @@ void MenuInit(void);
 void MenuUpdate(void);
 
 void MenuDrawClock(void);
-void MenuDrawDateSettings(void);
 void MenuDrawMainMenu(void);
 void MenuDrawPlantSettings(void);
 void MenuDrawAddPlant(void);
@@ -139,7 +127,6 @@ void MenuDrawDeletePlant(uint8_t id);
 
 void MenuHandleClock(EncoderState_t s);
 void MenuHandleMain(EncoderState_t s);
-void MenuHandleDateSettings(EncoderState_t s);
 void MenuHandleAddPlant(EncoderState_t s);
 void MenuHandlePlantList(EncoderState_t s);
 void MenuDrawDeleteConfirm(uint8_t id, uint8_t yesSelected);
@@ -147,10 +134,7 @@ void MenuHandlePlantSettings(EncoderState_t s);
 
 void MenuHandleDeletePlant(EncoderState_t s);
 
-void printTwoDigit(uint8_t val);
-void blinkCursor(uint32_t periodMs);
 void handleButtonLongShort(void);
-void clampTimeField(DateSettings field);
 int  encoderDelta(EncoderState_t s);
 
 #endif /* INC_MENU_H_ */

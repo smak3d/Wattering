@@ -8,14 +8,7 @@
 #include <stdio.h>
 
 MenuState currentMenu = MENU_CLOCK;
-static DateSettings currentDateSettings = DATE_SETTINGS_HOUR;
 static PlantSettings currentPlantSettings = PLANT_SETTINGS_NAME;
-
-static uint32_t lastBlinkTimestampMs = 0;
-static uint8_t isBlinkOn = 1;
-static uint8_t isEditingField = 0;
-static uint8_t timeDirty = 0;
-static DateTime_t timeShadow;
  
 extern Plant_t tmpPlant;// нужен только для первичной инициализированой нулями копируемой структуры
 uint8_t nameCharIdx = 0;
@@ -38,9 +31,7 @@ static const char* listMenuItems[] = {"Settings editor", "Delete Plant", "Exit" 
 static const uint8_t mainMenuItemsCount =  sizeof(mainMenuItems)/sizeof(mainMenuItems[0]);
 static const uint8_t listMenuItemsCount = sizeof(listMenuItems)/sizeof(listMenuItems[0]);
  
-static const char* WEEKDAY_ABBR[8] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Mon"};
-int week = 7;
- 
+
 // для фиксирования продолжительного нажатия кнопки
 static uint8_t lastBtnPhysical = 0;
 static uint32_t btnPressStartMs = 0;
@@ -206,7 +197,17 @@ void MenuUpdate(void)
     {
     	case MENU_CLOCK:			MenuHandleClock(s); break;
     	case MENU_MAIN: 			MenuHandleMain(s); break;
-    	case MENU_DATE_SETTINGS:	MenuHandleDateSettings(s); break;
+     case MENU_DATE_SETTINGS:
+     {
+         if (TimeSettings_Handle(encoderDelta(s), (s == BUTTON_PRESSED), btnLongReported) == TIME_SETTINGS_DONE)
+         {
+             btnLongReported = 0;
+             currentMenu = MENU_CLOCK;
+             I2C_LCD_Clear(I2C_LCD_1);
+             MenuDrawClock();
+         }
+         break;
+     }
     	case MENU_ADD_PLANT:		MenuHandleAddPlant(s); break;
     	case MENU_PLANT_LIST: 		MenuHandlePlantList(s); break;
     	case MENU_DELETE_PLANT: 	MenuHandleDeletePlant(s); break;
@@ -220,25 +221,26 @@ void MenuDrawClock(void)
 {
  
     char buf[17];
-    DS1302_GetTime(&timeShadow);
+    DateTime_t t;
+    DS1302_GetTime(&t);
     // Первая строка: HH:MM:SS
     I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
     snprintf(buf, sizeof(buf), "%02d:%02d:%02d",
-             timeShadow.hour,
-             timeShadow.min,
-             timeShadow.sec);
+             t.hour,
+             t.min,
+             t.sec);
     I2C_LCD_WriteString(I2C_LCD_1, buf);
- 
+
     // Вторая строка: DD.MM.YY WDAY
     I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
 
-    const char* wd = WEEKDAY_ABBR[timeShadow.weekday];
+    const char* wd = WEEKDAY_ABBR[t.weekday];
 
     snprintf(buf, sizeof(buf), "%02d.%02d.%02d %s",
-             timeShadow.date,
-             timeShadow.month,
-             timeShadow.year,
-			 wd);
+             t.date,
+             t.month,
+             t.year,
+             wd);
     I2C_LCD_WriteString(I2C_LCD_1, buf);
 }
 
@@ -292,12 +294,7 @@ void MenuHandleMain(EncoderState_t s)
         if (mainMenuIndex == 0) // Date settings
         {
             currentMenu = MENU_DATE_SETTINGS;
-            I2C_LCD_Clear(I2C_LCD_1);
-            isEditingField = 1;
-            currentDateSettings = DATE_SETTINGS_HOUR;
-            DS1302_GetTime(&timeShadow); // берём текущее время в локальную копию
-            I2C_LCD_Clear(I2C_LCD_1);
-            MenuDrawDateSettings();
+            TimeSettings_Enter();
         }
         else if (mainMenuIndex == 1) // Create plant
         {
@@ -324,106 +321,6 @@ void MenuHandleMain(EncoderState_t s)
             EncoderResetState();
             return;
         }
-
-}
-
-void MenuDrawDateSettings(void)
-{
-	static DateTime_t lastTimeShadow = {0,0,0,0,0,0,0};
- 
-	I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
-	I2C_LCD_WriteString(I2C_LCD_1, "Time ");
-	printTwoDigit(timeShadow.hour);
-	I2C_LCD_WriteString(I2C_LCD_1, ":");
-	printTwoDigit(timeShadow.min);
-	I2C_LCD_WriteString(I2C_LCD_1, ":");
-	printTwoDigit(timeShadow.sec);
- 
-	I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
-	I2C_LCD_WriteString(I2C_LCD_1, "           ");
-	I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
- 
-	printTwoDigit(timeShadow.date);
-	I2C_LCD_WriteString(I2C_LCD_1, "/");
-	printTwoDigit(timeShadow.month);
-	I2C_LCD_WriteString(I2C_LCD_1, "/");
-	printTwoDigit(timeShadow.year);
-	I2C_LCD_WriteString(I2C_LCD_1, " ");
-
-    const char* wd = WEEKDAY_ABBR[timeShadow.weekday];
-	I2C_LCD_WriteString(I2C_LCD_1, ((char*)wd));
- 
-	if(memcmp(&timeShadow, &lastTimeShadow, sizeof(DateTime_t)) != 0)//установили дату
-	{
-		DS1302_SetTime(&timeShadow);
-		DS1302_SetTimeValid();
-		lastTimeShadow = timeShadow;
-	}
- 
-}
-
-void MenuHandleDateSettings(EncoderState_t s)
-{
-
-     int delta = encoderDelta(s);
-
-     if (delta != 0)
-     {
-         switch (currentDateSettings)
-         {
-         case DATE_SETTINGS_HOUR:    timeShadow.hour  += delta; break;
-         case DATE_SETTINGS_MINUTE:  timeShadow.min   += delta; break;
-         case DATE_SETTINGS_SECOND:  timeShadow.sec   += delta; break;
-         case DATE_SETTINGS_DAY:     timeShadow.date  += delta; break;
-         case DATE_SETTINGS_MONTH:   timeShadow.month += delta; break;
-         case DATE_SETTINGS_YEAR:    timeShadow.year  += delta; break;
-         case DATE_SETTINGS_WEEKDAY: timeShadow.weekday += delta; break;
-         }
-         clampTimeField(currentDateSettings);
-         timeDirty = 1;
-         MenuDrawDateSettings();
-         EncoderResetState();
-     }
-
-     if (s == BUTTON_PRESSED)
-     {
-         EncoderResetState();
-         if (currentDateSettings == DATE_SETTINGS_WEEKDAY)
-         {
-             if (timeDirty)
-             {
-                 DS1302_SetTime(&timeShadow);   // сохраняем в RTC
-                 DS1302_SetTimeValid();         // помечаем, что время установлено
-                 timeDirty = 0;
-             }
-             currentMenu = MENU_CLOCK;
-             I2C_LCD_Clear(I2C_LCD_1);
-             MenuDrawClock();
-             return;
-         }
-         else
-         {
-             currentDateSettings = (DateSettings)((int)currentDateSettings + 1);
-             MenuDrawDateSettings();
-         }
-     }
-     // добавить длинное нажатие
-	 if(btnLongReported)
-	 {
-		 btnLongReported = 0;
-		 if(timeDirty)
-		 {
-			 DS1302_SetTime(&timeShadow);
-			 DS1302_GetTime(&timeShadow);
-			 timeDirty = 0;
-		 }
-		 currentMenu = MENU_CLOCK;
-		 I2C_LCD_Clear(I2C_LCD_1);
-		 MenuDrawClock();
-		 return;
-	 }
-     // мигающий курсор
-     blinkCursor(BLINK_PERIOD_MS);
 
 }
 
@@ -771,8 +668,6 @@ void MenuHandlePlantSettings(EncoderState_t s)
         }
 
      }
-
-     blinkCursor(BLINK_PERIOD_MS);
 }
 
 void MenuDrawDeletePlant(uint8_t id)
@@ -859,91 +754,6 @@ void MenuHandleDeletePlant(EncoderState_t s)
     }
 }
 
-void printTwoDigit(uint8_t val)
-{
-	char b[3];
-	snprintf(b, sizeof(b), "%02d", val);
-	I2C_LCD_WriteString(I2C_LCD_1, b);
-}
- 
-void blinkCursor(uint32_t periodMs)
-{
-	uint32_t now = HAL_GetTick();
-	if(now - lastBlinkTimestampMs < periodMs)return;
-	lastBlinkTimestampMs = now;
-	isBlinkOn = !isBlinkOn;
- 
-	if(currentMenu != MENU_DATE_SETTINGS)return;
- 
-	uint8_t col = 5;
-	uint8_t row = 0;
- 
-	switch(currentDateSettings)
-	{
-	case DATE_SETTINGS_HOUR: col = 5; row = 0; break;
-	case DATE_SETTINGS_MINUTE: col = 8; row = 0; break;
-	case DATE_SETTINGS_SECOND: col = 11; row = 0; break;
-	case DATE_SETTINGS_DAY: col = 0; row = 1; break;
-	case DATE_SETTINGS_MONTH: col = 3; row = 1; break;
-	case DATE_SETTINGS_YEAR: col = 6; row = 1; break;
-	case DATE_SETTINGS_WEEKDAY: col = 9; row = 1; break;
-	}
- 
-	I2C_LCD_SetCursor(I2C_LCD_1, col, row);
- 
-	if(isBlinkOn)
-	{
-		if(currentDateSettings == DATE_SETTINGS_WEEKDAY)
-		{
-			const char* wd = (timeShadow.weekday>=1 && timeShadow.weekday<=7)?
-					WEEKDAY_ABBR[timeShadow.weekday] : " ";
-			I2C_LCD_WriteString(I2C_LCD_1, (char*)wd);
-		}else
-		{
-			char buf[3];
-			uint8_t val = 0;
-			switch(currentDateSettings)
-			{
-			case DATE_SETTINGS_HOUR: val = timeShadow.hour; break;
-			case DATE_SETTINGS_MINUTE: val = timeShadow.min; break;
-			case DATE_SETTINGS_SECOND: val = timeShadow.sec; break;
-			case DATE_SETTINGS_DAY: val = timeShadow.date; break;
-			case DATE_SETTINGS_MONTH: val = timeShadow.month; break;
-			case DATE_SETTINGS_YEAR: val = timeShadow.year; break;
-			case DATE_SETTINGS_WEEKDAY: val = timeShadow.weekday; break;
-			}
-			snprintf(buf, sizeof(buf), "%02d", val);
-			I2C_LCD_WriteString(I2C_LCD_1, buf);
-		}
-	}
-	else
-	{
-        if(currentDateSettings == DATE_SETTINGS_WEEKDAY)
-        {
-            I2C_LCD_WriteString(I2C_LCD_1, "   ");
-        }
-        else
-        {
-            I2C_LCD_WriteString(I2C_LCD_1, "  ");
-        }
-
-    }
-}
- 
-void clampTimeField(DateSettings field)
-{
-    switch(field)
-    {
-    case DATE_SETTINGS_HOUR:    timeShadow.hour   %= 24; break;
-    case DATE_SETTINGS_MINUTE:  timeShadow.min = (timeShadow.min + 60)% 60; break;
-    case DATE_SETTINGS_SECOND:  timeShadow.sec    %= 60; break;
-    case DATE_SETTINGS_DAY:     timeShadow.date %= 32; break;
-    case DATE_SETTINGS_MONTH:   timeShadow.month %= 13; break;
-    case DATE_SETTINGS_WEEKDAY: timeShadow.weekday = (timeShadow.weekday + week)% week; break;
-    default: break;
-    }
-}
- 
 void handleButtonLongShort(void)
 {
 	uint8_t btn = EncoderGetButtonState();
