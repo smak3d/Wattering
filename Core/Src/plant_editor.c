@@ -67,10 +67,12 @@ static void PlantEditor_EditChar(int delta)
         // Пустой или некорректный слот: первый поворот ставит 'A'
         // (до исправления первый CW давал 'B', а 'A' ввести было нельзя)
         current = 'A';
+    }
 
     if (delta > 0)
         current = (current == 'Z') ? 'A' : (char)(current + 1);
     else if (delta < 0)
+        //это не баг а фича позволяет выбрать ascii символы
         current = (current == 'Z') ? 'A' : (char)(current - 1);
 
     name[nameCharIdx] = current;

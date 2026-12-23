@@ -8,7 +8,7 @@
 #include "stm32f1xx_hal.h"
 #include <stdbool.h>
 #include <stdint.h>
-
+#include "stm32f1xx_hal_flash_ex.h"
 
 #ifndef INC_FLASH_H_
 #define INC_FLASH_H_
@@ -35,8 +35,13 @@
 
 #define ADDRES_PAGE_INDEX 10UL
 
-#define PLANT_RECORD_PER_PAGE  FLASH_PAGE_SIZE / PLANT_RECORD_SIZE
-#define LOG_RECORD_PER_PAGE FLASH_PAGE_SIZE / LOG_RECORD_SIZE
+#define PLANT_RECORD_PER_PAGE  (FLASH_PAGE_SIZE / PLANT_RECORD_SIZE)
+#define LOG_RECORD_PER_PAGE (FLASH_PAGE_SIZE / LOG_RECORD_SIZE)
+
+#define FLASH_IS_FLASH_ADDRESS(addr)  ((addr) >= FLASH_BASE_ADDR && (addr) < FLASH_END_ADDR)
+#define FLASH_IS_STORAGE_ADDRESS(addr) ((addr) >= FLASH_STORAGE_BASE && (addr) < FLASH_END_ADDR)
+#define FLASH_IS_PAGE_ALIGNED(addr)   (((addr) & (FLASH_PAGE_SIZE - 1UL)) == 0UL)
+#define FLASH_IS_WORD_ALIGNED(addr)   (((addr) & 3UL) == 0UL)
 
 typedef struct
 {
