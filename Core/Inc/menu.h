@@ -120,9 +120,7 @@ void MenuDrawPlantSettings(void);
 void MenuDrawAddPlant(void);
 void MenuDrawPlantList(uint8_t id, uint8_t listMenuId);
 void MenuDrawPlantName(uint8_t id);
-void MenuEditName(Plant_t *p, int delta);
 void MenuDrawPlantListMenu(void);
-void MenuDrawEditName(void);
 void MenuDrawDeletePlant(uint8_t id);
 
 void MenuHandleClock(EncoderState_t s);

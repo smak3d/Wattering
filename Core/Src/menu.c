@@ -5,13 +5,13 @@
  *      Author: DELL
  */
 #include "menu.h"
+#include "plant_editor.h"
 #include <stdio.h>
 
 MenuState currentMenu = MENU_CLOCK;
 static PlantSettings currentPlantSettings = PLANT_SETTINGS_NAME;
  
 extern Plant_t tmpPlant;// нужен только для первичной инициализированой нулями копируемой структуры
-uint8_t nameCharIdx = 0;
 uint8_t plantDirty = 0;//флаг чернового экземпляра
 uint8_t newPlantCreated = 0;
 static uint8_t listCount = 0; //счётчик созданных экземпляров в массиве
@@ -40,7 +40,7 @@ static const uint32_t longPressMs = 1000;
  
 //пересмотреть саму необходимость работы с такой вот непонятной хуйнёй и для начала написать что попроще
 static const PlantMenuItem plantMenu[] = {
-    // Имя - особый случай, редактируется посимвольно через MenuEditName
+    // Имя - особый случай, редактируется посимвольно в plant_editor
     {PLANT_SETTINGS_NAME, "Name:", PlantIsVisible, TYPE_STRING, offsetof(Plant_t, name), 0, 0, 0},
 
     // Булевы значения - теперь одной строкой! (хранятся в Plant_t.flags)
@@ -60,7 +60,6 @@ static const PlantMenuItem plantMenu[] = {
 
 static const uint8_t plantMenuSize = sizeof(plantMenu)/sizeof(plantMenu[0]);
 static uint8_t plantMenuIndex = 0; // Current visible index
-static bool inPlantNameEdit = false;
 static bool inValueEdit = false;
 static uint8_t editingVisibleIdx = 0;
   
@@ -143,50 +142,6 @@ void MenuInit(void)
 	}
 }
  
-void MenuDrawEditName(void)
-{
-    static char lastName[17] = {0};
-    static uint8_t lastCharIdx = 255; // Invalid index to force initial draw
-    
-
-
-    // Redraw only if name changed or cursor position changed
-    if (strcmp(lastName, plantList[editedPlantId].name) != 0 || lastCharIdx != nameCharIdx)
-    {
-    	I2C_LCD_Clear(I2C_LCD_1);
-    	I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
-    	I2C_LCD_WriteString(I2C_LCD_1, "Enter plant name:");
-
-        I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
-        I2C_LCD_WriteString(I2C_LCD_1, plantList[editedPlantId].name);
-
-        // Pad with underscores for remaining positions
-        for (int i = strlen(plantList[editedPlantId].name); i < 16; i++)
-        {
-            I2C_LCD_WriteChar(I2C_LCD_1, '_');
-
-            if (btnLongReported)
-            {
-            	btnLongReported = 0;
-            	strcpy(lastName, plantList[editedPlantId].name);
-
-            	currentMenu = MENU_PLANT_SETTINGS;
-            	I2C_LCD_Clear(I2C_LCD_1);
-            	MenuDrawMainMenu();
-            }
-        }
-
-
-
-        strcpy(lastName, plantList[editedPlantId].name);
-        lastCharIdx = nameCharIdx;
-    }
-    
-
-    // Set cursor to current character position
-    I2C_LCD_SetCursor(I2C_LCD_1, nameCharIdx, 1);
-}
-
 void MenuUpdate(void)
 {
     EncoderUpdate();
@@ -371,7 +326,6 @@ void MenuHandleAddPlant(EncoderState_t s)
     	    	snprintf(tmpPlant.name, sizeof(tmpPlant.name), "Unnamed%d", listCount);
     	    	PlantAddToList(&tmpPlant, plantList, &listCount);
     	    	   plantMenuIndex = 0;
-    	    	   nameCharIdx = 0;
     	    	   I2C_LCD_Clear(I2C_LCD_1);
     	    	newPlantCreated = 1;
     	    	currentMenu = MENU_PLANT_SETTINGS;
@@ -398,30 +352,6 @@ void MenuDrawPlantName(uint8_t id)
 
     I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
     I2C_LCD_WriteString(I2C_LCD_1, plantList[id].name);
-}
-
-void MenuEditName(Plant_t *p, int delta)
-{
-    char *name = p->name;
-
-    if (nameCharIdx >= 15)
-        nameCharIdx = 15;
-
-    char current = name[nameCharIdx];
-
-    if (current == 0 || current < ' ')
-        current = 'A';
-
-    if (delta > 0)
-        current = (current == 'Z') ? 'A' : (char)(current + 1);
-    else if (delta < 0)
-        current = (current == 'Z') ? 'A' : (char)(current - 1);
-
-    name[nameCharIdx] = current;
-    name[nameCharIdx + 1] = 0;
-
-    plantDirty = 1;
-
 }
 
 void MenuDrawPlantListMenu(void)
@@ -557,7 +487,17 @@ void MenuHandlePlantSettings(EncoderState_t s)
 		newPlantCreated = 0;
 	}
 
-    
+	// пока активен редактор растения — события принадлежат ему
+	if (PlantEditor_IsActive())
+	{
+		if (PlantEditor_Handle(encoderDelta(s), (s == BUTTON_PRESSED), btnLongReported) == PLANT_EDITOR_DONE)
+		{
+			btnLongReported = 0;
+			MenuDrawPlantSettings();
+		}
+		return;
+	}
+
 	Plant_t *p = &plantList[editedPlantId];
 	int delta = encoderDelta(s);
 
@@ -567,9 +507,8 @@ void MenuHandlePlantSettings(EncoderState_t s)
     if (btnLongReported)
 	{
 		btnLongReported = 0;
-		if (inPlantNameEdit || inValueEdit)
+		if (inValueEdit)
 		{
-			inPlantNameEdit = false;
 			inValueEdit = false;
 			plantDirty = 1;
 			MenuDrawPlantSettings();
@@ -585,12 +524,7 @@ void MenuHandlePlantSettings(EncoderState_t s)
 
 	if (delta !=0)
 	{
-		if(inPlantNameEdit)
-		{
-	         MenuEditName(&plantList[editedPlantId], delta);
-	         MenuDrawEditName();
-	    }
-		else if(inValueEdit)
+		if(inValueEdit)
 		{
 	         changeValue(item, p, delta);
 	         MenuDrawPlantSettings();
@@ -606,32 +540,7 @@ void MenuHandlePlantSettings(EncoderState_t s)
 	if (s == BUTTON_PRESSED)
 	{
         EncoderResetState();
-        if(inPlantNameEdit)
-        {
-            char *name = plantList[editedPlantId].name;
-            bool isEmpty = (name[0] == '\0');
-
-            if (name[nameCharIdx] == ' ' || isEmpty)
-            {
-                inPlantNameEdit = false;
-                if (!isEmpty)
-                    plantDirty = 1;
-                MenuDrawPlantSettings();
-            }
-            else if (nameCharIdx < 15)
-            {
-                nameCharIdx++;
-                MenuDrawEditName();
-            }
-            else
-            {
-                inPlantNameEdit = false;
-                plantDirty = 1;
-                MenuDrawPlantSettings();
-            }
-            return;
-        }
-        else if(inValueEdit) // нзх мне вообще этот кухок кода ?
+        if(inValueEdit) // нзх мне вообще этот кухок кода ?
         {
             inValueEdit = false;
             plantDirty = 1;
@@ -658,9 +567,7 @@ void MenuHandlePlantSettings(EncoderState_t s)
         	break;
 
         case TYPE_STRING:
-        	inPlantNameEdit = true;
-        	nameCharIdx = 0;
-        	MenuDrawEditName();
+        	PlantEditor_Enter(&plantList[editedPlantId]);
         	break;
         case TYPE_NONE:
         	currentMenu = MENU_MAIN;
