@@ -14,6 +14,11 @@ static EncoderState_t currentState = NO_ACTION;
 static uint32_t lastDebounceTime = 0;
 static const uint32_t debounceDelay = 10;
 
+// Длительное нажатие кнопки (мс)
+static uint32_t btnPressStartMs = 0;
+static uint8_t btnLongReported = 0;
+static const uint32_t longPressMs = 1000;
+
 // Фильтр вращения
 static int32_t accumulatedTicks = 0;
 static uint32_t lastRotateEventMs = 0;
@@ -73,14 +78,29 @@ void EncoderUpdate(void)
 		if(buttonState)
 		{
 			currentState = BUTTON_PRESSED;
+			btnPressStartMs = currentTime;
+			btnLongReported = 0;
 			char msg[] = "Button pressed\r\n";
 			HAL_UART_Transmit(&huart1, (uint8_t*)msg,
 					strlen(msg), HAL_MAX_DELAY);
+		}
+		else
+		{
+			btnPressStartMs = 0;
+			btnLongReported = 0;
 		}
 		lastDebounceTime = currentTime;
 		lastButtonState = buttonState;
 	}
 
+	if(buttonState && btnPressStartMs != 0 && !btnLongReported)
+	{
+		if(currentTime - btnPressStartMs >= longPressMs)
+		{
+			currentState = BUTTON_LONG_PRESSED;
+			btnLongReported = 1;
+		}
+	}
 }
 
 EncoderState_t EncoderGetState(void)

@@ -18,6 +18,7 @@ typedef enum
     CLOCKWISE,
     COUNTERCLOCKWISE,
     BUTTON_PRESSED,
+    BUTTON_LONG_PRESSED,
 	BUTTON_RELEASED,
 }EncoderState_t;
 

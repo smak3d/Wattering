@@ -5,21 +5,27 @@
  *      Author: DELL
  */
 #include "menu.h"
+#include "ds1302.h"
+#include "time_settings.h"
+#include "I2C_LCD.h"
+#include "plant.h"
 #include "plant_editor.h"
 #include "plant_store.h"
 #include <stdio.h>
+#include <string.h>
+#include <stddef.h>
 
 MenuState currentMenu = MENU_CLOCK;
 
-uint8_t newPlantCreated = 0;
-uint8_t plantListId = 0; // индекс активной структуры
-uint8_t plantIsSelected = 0; // растение в листе выбрано ?
+static uint8_t newPlantCreated = 0;
+static uint8_t plantListId = 0; // индекс активной структуры
+static uint8_t plantIsSelected = 0; // растение в листе выбрано ?
 static uint8_t editedPlantId = 0;// индекс редактируемой структуры
 static uint8_t editDelta = 0;
 static uint8_t deleteConfirm = 0;  // 0 = выбор растения, 1 = подтверждение
 static uint8_t deleteYes = 1;      // 1 = Yes выбран, 0 = No
 
- 
+
 static uint8_t mainMenuIndex=0;
 static uint8_t listMenuIndex=0;
 static const char* mainMenuItems[] = {"Date settings", "Create plant", "Plant list", "Delete Plant","Exit"};
@@ -27,12 +33,6 @@ static const char* listMenuItems[] = {"Settings editor", "Delete Plant", "Exit" 
 static const uint8_t mainMenuItemsCount =  sizeof(mainMenuItems)/sizeof(mainMenuItems[0]);
 static const uint8_t listMenuItemsCount = sizeof(listMenuItems)/sizeof(listMenuItems[0]);
 
-
-// для фиксирования продолжительного нажатия кнопки
-static uint8_t lastBtnPhysical = 0;
-static uint32_t btnPressStartMs = 0;
-static uint8_t btnLongReported = 0;
-static const uint32_t longPressMs = 1000;
 
 void MenuInit(void)
 {
@@ -58,7 +58,6 @@ void MenuUpdate(void)
 {
     EncoderUpdate();
     EncoderState_t s = EncoderGetState();
-    handleButtonLongShort();
 
     switch(currentMenu)
     {
@@ -66,9 +65,10 @@ void MenuUpdate(void)
     	case MENU_MAIN: 			MenuHandleMain(s); break;
      case MENU_DATE_SETTINGS:
      {
-         if (TimeSettings_Handle(encoderDelta(s), (s == BUTTON_PRESSED), btnLongReported) == TIME_SETTINGS_DONE)
+         if (TimeSettings_Handle((s == CLOCKWISE) ? 1 : (s == COUNTERCLOCKWISE) ? -1 : 0,
+                                 (s == BUTTON_PRESSED),
+                                 (s == BUTTON_LONG_PRESSED)) == TIME_SETTINGS_DONE)
          {
-             btnLongReported = 0;
              currentMenu = MENU_CLOCK;
              I2C_LCD_Clear(I2C_LCD_1);
              MenuDrawClock();
@@ -144,7 +144,7 @@ void MenuDrawMainMenu(void)
 void MenuHandleMain(EncoderState_t s)
 {
 
-	int delta = encoderDelta(s);
+	int delta = (s == CLOCKWISE) ? 1 : (s == COUNTERCLOCKWISE) ? -1 : 0;
 	if (delta != 0)
 	{
 		I2C_LCD_Clear(I2C_LCD_1);
@@ -283,7 +283,7 @@ void MenuDrawPlantListMenu(void)
 
 void MenuHandlePlantList(EncoderState_t s)
 {
-    int delta = encoderDelta(s);
+    int delta = (s == CLOCKWISE) ? 1 : (s == COUNTERCLOCKWISE) ? -1 : 0;
 
     if (PlantStore_GetCount() == 0)
     {
@@ -420,16 +420,15 @@ void MenuHandlePlantSettings(EncoderState_t s)
 		MenuDrawPlantSettings();
 		return;
 	}
-
-	int delta = encoderDelta(s);
+	int delta = (s == CLOCKWISE) ? 1 : (s == COUNTERCLOCKWISE) ? -1 : 0;
 	uint8_t buttonPressed = (s == BUTTON_PRESSED);
+	uint8_t longPressed = (s == BUTTON_LONG_PRESSED);
 
-	if (delta == 0 && !buttonPressed && !btnLongReported)
+	if (delta == 0 && !buttonPressed && !longPressed)
 		return;
 
-	if (PlantEditor_Handle(delta, buttonPressed, btnLongReported) == PLANT_EDITOR_DONE)
+	if (PlantEditor_Handle(delta, buttonPressed, longPressed) == PLANT_EDITOR_DONE)
 	{
-		btnLongReported = 0;
 		if (PlantEditor_IsDirty())
 		{
 			PlantStore_Save();
@@ -442,7 +441,6 @@ void MenuHandlePlantSettings(EncoderState_t s)
 	else
 	{
 		MenuDrawPlantSettings();
-		btnLongReported = 0;
 	}
 
 }
@@ -492,7 +490,7 @@ void MenuDrawDeleteConfirm(uint8_t id, uint8_t yesSelected)
 
 void MenuHandleDeletePlant(EncoderState_t s)
 {
-    int delta = encoderDelta(s);
+    int delta = (s == CLOCKWISE) ? 1 : (s == COUNTERCLOCKWISE) ? -1 : 0;
 
 	if (PlantStore_GetCount() == 0)
 	{
@@ -540,41 +538,9 @@ void MenuHandleDeletePlant(EncoderState_t s)
 	    plantIsSelected = 0;
 	    currentMenu = MENU_PLANT_LIST;
 	    I2C_LCD_Clear(I2C_LCD_1);
-	    MenuDrawPlantName(plantListId);
-	    EncoderResetState();
-	    return;
-	}
+    MenuDrawPlantName(plantListId);
+    EncoderResetState();
+    return;
+}
 }
 
-void handleButtonLongShort(void)
-{
-	uint8_t btn = EncoderGetButtonState();
-	uint32_t t = HAL_GetTick();
- 
-	if(btn && !lastBtnPhysical)
-	{
-		btnPressStartMs = t;
-		btnLongReported = 0;
-	}
-	else if(!btn && lastBtnPhysical)
-	{
-		btnPressStartMs = 0;
-		btnLongReported = 0;
-	}
-	else if(btn && (btnPressStartMs != 0) && !btnLongReported)
-	{
-		if(t - btnPressStartMs >= longPressMs)
-		{
-			btnLongReported = 1; // будет считано в Update
-		}
-	}
- 
-	lastBtnPhysical = btn;
-}
-
-int encoderDelta(EncoderState_t s)
-{
-	if (s == CLOCKWISE) return +1;
-	if (s == COUNTERCLOCKWISE) return -1;
-	return 0;
-}
