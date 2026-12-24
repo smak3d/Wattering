@@ -12,9 +12,6 @@ enum {
     PLANT_FLAG_IS_NAMED                     = (1UL << 0),
     PLANT_FLAG_IS_ACTIVE                    = (1UL << 1),
 
-    PLANT_FLAG_WORK_BY_TIMER                = (1UL << 2),
-    PLANT_FLAG_WORK_BY_MOISTURE             = (1UL << 3),
-
     PLANT_FLAG_DAYLIGHT_CONTROL             = (1UL << 4),
     PLANT_FLAG_TEMPERATURE_CONTROL          = (1UL << 5),
 
@@ -34,6 +31,14 @@ enum {
 
 };
 
+/* Единственный источник истины о режиме полива растения.
+ * TIMER и MOISTURE взаимоисключают друг друга. */
+typedef enum {
+    WATERING_MODE_TIMER = 0,
+    WATERING_MODE_MOISTURE = 1,
+    WATERING_MODE_COUNT = 2
+} WateringMode_t;
+
 typedef struct __attribute__((aligned(4)))
 {
     /* ---- 32-bit section ---- */
@@ -42,6 +47,7 @@ typedef struct __attribute__((aligned(4)))
 
     /* ---- 16-bit section ---- */
     PlantFlags_t    flags;
+    WateringMode_t  wateringMode;
     uint16_t        targetMoisture;
 
     /* ---- 8-bit section ---- */
@@ -77,9 +83,25 @@ bool PlantIsVisible(const Plant_t *p);
 // предикаты видимости пунктов меню + доступ к флагам
 bool PlantIsNamed(const Plant_t *p);
 bool PlantIsActive(const Plant_t *p);
-bool PlantIsWorkByTimer(const Plant_t *p);
 bool PlantIsPHControl(const Plant_t *p);
 
+
+/* Единый интерфейс доступа к режиму полива.
+ * Заменяет пару взаимоисключающих флагов WORK_BY_TIMER / WORK_BY_MOISTURE. */
+static inline WateringMode_t Plant_GetWateringMode(const Plant_t *plant)
+{
+    if (!plant)
+        return WATERING_MODE_TIMER;
+    return plant->wateringMode;
+}
+
+static inline void Plant_SetWateringMode(Plant_t *plant, WateringMode_t mode)
+{
+    if (!plant)
+        return;
+    if (mode < WATERING_MODE_COUNT)
+        plant->wateringMode = mode;
+}
 
 bool PlantGetFlag(const Plant_t *p, PlantFlags_t flag);
 void PlantSetFlag(Plant_t *p, PlantFlags_t flag, bool enable);

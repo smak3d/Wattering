@@ -20,11 +20,9 @@ typedef enum {
     PLANT_SETTINGS_ID,
     PLANT_SETTINGS_ACTIVE,
 
-    PLANT_SETTINGS_WORK_BY_TIMER,
+    PLANT_SETTINGS_WATERING_MODE,
     PLANT_SETTINGS_WATERING_DURATION,
     PLANT_SETTINGS_WATERING_FREQUENCY,
-
-    PLANT_SETTINGS_WORK_BY_MOISTURE_SENSOR,
 
     PLANT_SETTINGS_DAYLIGHT_CONTROL,
 
@@ -72,17 +70,19 @@ typedef struct{
 #define ITEM_FLOAT(id, txt, vis, field, min, max, step) \
 	{id, txt, vis, TYPE_FLOAT, offsetof(Plant_t, field), min, max, step}
 
+static bool IsTimerMode(const Plant_t *p);
+
 static const PlantMenuItem plantMenu[] = {
     // Имя - особый случай, редактируется посимвольно в plant_editor
     {PLANT_SETTINGS_NAME, "Name:", PlantIsVisible, TYPE_STRING, offsetof(Plant_t, name), 0, 0, 0},
 
     // Булевы значения - теперь одной строкой! (хранятся в Plant_t.flags)
     ITEM_BOOL(PLANT_SETTINGS_ACTIVE, "Active:", PlantIsVisible, PLANT_FLAG_IS_ACTIVE),
-    ITEM_BOOL(PLANT_SETTINGS_WORK_BY_TIMER, "Timer Mode:", PlantIsVisible, PLANT_FLAG_WORK_BY_TIMER),
+    ITEM_BOOL(PLANT_SETTINGS_WATERING_MODE, "Watering Mode:", PlantIsVisible, (PlantFlags_t)0),
 
     // Числа - указываем лимиты прямо здесь
-    ITEM_U8(PLANT_SETTINGS_WATERING_DURATION, "Duration:", PlantIsWorkByTimer, wateringDuration, 0, 60, 1),
-    ITEM_U8(PLANT_SETTINGS_WATERING_FREQUENCY, "Freq:", PlantIsWorkByTimer, wateringFrequency, 0, 168, 1),
+    ITEM_U8(PLANT_SETTINGS_WATERING_DURATION, "Duration:", PlantIsVisible, wateringDuration, 0, 60, 1),
+    ITEM_U8(PLANT_SETTINGS_WATERING_FREQUENCY, "Freq:", IsTimerMode, wateringFrequency, 0, 168, 1),
 
     // Float
     ITEM_FLOAT(PLANT_SETTINGS_TARGET_PH, "Target pH:", PlantIsPHControl, targetPH, 4.0, 9.0, 0.1),
@@ -92,6 +92,10 @@ static const PlantMenuItem plantMenu[] = {
 };
 
 static const uint8_t plantMenuSize = sizeof(plantMenu)/sizeof(plantMenu[0]);
+
+static bool IsTimerMode(const Plant_t *p) {
+    return Plant_GetWateringMode(p) == WATERING_MODE_TIMER;
+}
 
 static int getVisibleCount(const Plant_t *p) {
     int count = 0;
@@ -118,8 +122,16 @@ static void changeValue(const PlantMenuItem *item, Plant_t *p, int delta)
 
 	if(item->type == TYPE_BOOL)
 	{
-		PlantFlags_t flag = (PlantFlags_t)item->offset;
-		PlantSetFlag(p, flag, !PlantGetFlag(p, flag));
+		if (item->id == PLANT_SETTINGS_WATERING_MODE)
+		{
+			WateringMode_t m = Plant_GetWateringMode(p);
+			Plant_SetWateringMode(p, (m == WATERING_MODE_TIMER) ? WATERING_MODE_MOISTURE : WATERING_MODE_TIMER);
+		}
+		else
+		{
+			PlantFlags_t flag = (PlantFlags_t)item->offset;
+			PlantSetFlag(p, flag, !PlantGetFlag(p, flag));
+		}
 	}
 	else if(item->type == TYPE_UINT8)
 	{
@@ -286,13 +298,20 @@ const char *PlantEditor_GetValue(void)
     {
     case TYPE_BOOL:
     {
+        if (item->id == PLANT_SETTINGS_WATERING_MODE)
+            return Plant_GetWateringMode(editPlant) == WATERING_MODE_TIMER ? "Timer" : "Moisture";
         PlantFlags_t flag = (PlantFlags_t)item->offset;
         return PlantGetFlag(editPlant, flag) ? "ON" : "OFF";
     }
     case TYPE_UINT8:
     {
         uint8_t val = *(uint8_t*)ptr;
-        snprintf(valueBuf, VALUE_BUF_SIZE, "%u", (unsigned)val);
+        if (item->id == PLANT_SETTINGS_WATERING_DURATION)
+            snprintf(valueBuf, VALUE_BUF_SIZE, "%u min", (unsigned)val);
+        else if (item->id == PLANT_SETTINGS_WATERING_FREQUENCY)
+            snprintf(valueBuf, VALUE_BUF_SIZE, "%u h", (unsigned)val);
+        else
+            snprintf(valueBuf, VALUE_BUF_SIZE, "%u", (unsigned)val);
         return valueBuf;
     }
     case TYPE_FLOAT:

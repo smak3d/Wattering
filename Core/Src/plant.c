@@ -59,7 +59,6 @@ void PlantSetName(Plant_t *p, const char *name)
 bool PlantIsNamed(const Plant_t*p){return p->flags & PLANT_FLAG_IS_NAMED;}
 bool PlantIsActive(const Plant_t *p){return p->flags & PLANT_FLAG_IS_ACTIVE;}
 
-bool PlantIsWorkByTimer(const Plant_t *p){return PlantGetFlag(p, PLANT_FLAG_WORK_BY_TIMER);}
 bool PlantIsPHControl(const Plant_t *p){return PlantGetFlag(p, PLANT_FLAG_PH_CONTROL);}
 
 
