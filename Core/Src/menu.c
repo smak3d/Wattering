@@ -367,15 +367,30 @@ void MenuDrawPlantSettings(void)
     I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
     I2C_LCD_WriteString(I2C_LCD_1, (char *)PlantEditor_GetLabel());
 
-    // Вторая строка — имя растения и стрелка
+    // Вторая строка — значение выбранного параметра
     I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
     {
-        const Plant_t *pp = PlantStore_Get(editedPlantId);
-        const char *name = (pp != NULL && pp->name[0] != 0) ? pp->name : "Unnamed";
-        I2C_LCD_WriteString(I2C_LCD_1, (char *)name);
+        char buf[17] = {0};
+        const char *value = PlantEditor_GetValue();
+        size_t vlen = strlen(value);
+        size_t pos = 0;
+
+        if (PlantEditor_IsValueEditing())
+            buf[pos++] = '>';
+
+        if (vlen > sizeof(buf) - pos - 1)
+            vlen = sizeof(buf) - pos - 1;
+
+        memcpy(buf + pos, value, vlen);
+        pos += vlen;
+
+        // Зачистка остатка строки, чтобы старые значения не наслаивались
+        while (pos < 16)
+            buf[pos++] = ' ';
+
+        buf[16] = '\0';
+        I2C_LCD_WriteString(I2C_LCD_1, buf);
     }
-    I2C_LCD_SetCursor(I2C_LCD_1, 15, 1);
-    I2C_LCD_WriteChar(I2C_LCD_1, '>');
 }
 
 void MenuHandlePlantSettings(EncoderState_t s)

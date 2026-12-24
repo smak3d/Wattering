@@ -3,6 +3,7 @@
 #include "I2C_LCD.h"
 #include <string.h>
 #include <stddef.h>
+#include <stdio.h>
 
 /* ---------- Internal: parameter catalog (was in menu.c/menu.h) ---------- */
 
@@ -263,6 +264,55 @@ const char *PlantEditor_GetLabel(void)
         return "";
 
     return plantMenu[arrIdx].label;
+}
+
+#define VALUE_BUF_SIZE 16
+
+static char valueBuf[VALUE_BUF_SIZE];
+
+const char *PlantEditor_GetValue(void)
+{
+    if (!editPlant)
+        return "--";
+
+    int arrIdx = getVisibleIndex(editPlant, (int)visibleIdx);
+    if (arrIdx < 0)
+        return "--";
+
+    const PlantMenuItem *item = &plantMenu[arrIdx];
+    void *ptr = (uint8_t*)editPlant + item->offset;
+
+    switch (item->type)
+    {
+    case TYPE_BOOL:
+    {
+        PlantFlags_t flag = (PlantFlags_t)item->offset;
+        return PlantGetFlag(editPlant, flag) ? "ON" : "OFF";
+    }
+    case TYPE_UINT8:
+    {
+        uint8_t val = *(uint8_t*)ptr;
+        snprintf(valueBuf, VALUE_BUF_SIZE, "%u", (unsigned)val);
+        return valueBuf;
+    }
+    case TYPE_FLOAT:
+    {
+        float val = *(float*)ptr;
+        snprintf(valueBuf, VALUE_BUF_SIZE, "%.1f", val);
+        return valueBuf;
+    }
+    case TYPE_STRING:
+    {
+        return editPlant->name[0] != '\0' ? editPlant->name : "--";
+    }
+    default:
+        return "--";
+    }
+}
+
+bool PlantEditor_IsValueEditing(void)
+{
+    return inValueEdit;
 }
 
 PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t longPressed)

@@ -14,6 +14,8 @@ void PlantEditor_Enter(Plant_t *plant);
 bool PlantEditor_IsActive(void);
 PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t longPressed);
 const char *PlantEditor_GetLabel(void);
+const char *PlantEditor_GetValue(void);
+bool PlantEditor_IsValueEditing(void);
 bool PlantEditor_IsDirty(void);
 void PlantEditor_ClearDirty(void);
 
