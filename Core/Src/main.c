@@ -26,6 +26,7 @@
 #include "ds1302.h"
 #include "encoder.h"
 #include "menu.h"
+#include "plant_store.h"
 #include <string.h>
 #include "Util.h"
 /* USER CODE END Includes */
@@ -118,6 +119,7 @@ int main(void)
   //Init DS1302
   DS1302_Init();
   EncoderInit(&htim3);
+  PlantStore_Init();
   MenuInit();
 
   /* USER CODE END 2 */

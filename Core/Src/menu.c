@@ -6,16 +6,14 @@
  */
 #include "menu.h"
 #include "plant_editor.h"
+#include "plant_store.h"
 #include <stdio.h>
 
 MenuState currentMenu = MENU_CLOCK;
 static PlantSettings currentPlantSettings = PLANT_SETTINGS_NAME;
  
-extern Plant_t tmpPlant;// нужен только для первичной инициализированой нулями копируемой структуры
 uint8_t plantDirty = 0;//флаг чернового экземпляра
 uint8_t newPlantCreated = 0;
-static uint8_t listCount = 0; //счётчик созданных экземпляров в массиве
-static Plant_t plantList[10];
 uint8_t plantListId = 0; // индекс активной структуры
 uint8_t plantIsSelected = 0; // растение в листе выбрано ?
 static uint8_t editedPlantId = 0;// индекс редактируемой структуры
@@ -308,7 +306,7 @@ void MenuHandleAddPlant(EncoderState_t s)
 
        if (editDelta == 0)
        {
-    	    if (listCount >= 10)
+    	    if (PlantStore_GetCount() >= PLANT_STORE_CAPACITY)
     	    {
     	        I2C_LCD_Clear(I2C_LCD_1);
     	        I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
@@ -322,9 +320,15 @@ void MenuHandleAddPlant(EncoderState_t s)
     	    }
     	    else
     	    {
-    	    	// в массив помещаем временный экземпляр
-    	    	snprintf(tmpPlant.name, sizeof(tmpPlant.name), "Unnamed%d", listCount);
-    	    	PlantAddToList(&tmpPlant, plantList, &listCount);
+    	    	Plant_t newPlant = {0};
+    	    	snprintf(newPlant.name, sizeof(newPlant.name), "Unnamed%d", PlantStore_GetCount());
+    	    	if (PlantStore_Add(&newPlant) != PLANT_STORE_OK)
+    	    	{
+    	    		currentMenu = MENU_MAIN;
+    	    		I2C_LCD_Clear(I2C_LCD_1);
+    	    		MenuDrawMainMenu();
+    	    		return;
+    	    	}
     	    	   plantMenuIndex = 0;
     	    	   I2C_LCD_Clear(I2C_LCD_1);
     	    	newPlantCreated = 1;
@@ -351,7 +355,8 @@ void MenuDrawPlantName(uint8_t id)
     I2C_LCD_Clear(I2C_LCD_1);
 
     I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
-    I2C_LCD_WriteString(I2C_LCD_1, plantList[id].name);
+    const Plant_t *p = PlantStore_Get(id);
+    I2C_LCD_WriteString(I2C_LCD_1, (char *)(p ? p->name : ""));
 }
 
 void MenuDrawPlantListMenu(void)
@@ -369,7 +374,7 @@ void MenuHandlePlantList(EncoderState_t s)
 {
     int delta = encoderDelta(s);
 
-    if (listCount == 0)
+    if (PlantStore_GetCount() == 0)
     {
         I2C_LCD_Clear(I2C_LCD_1);
         I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
@@ -383,7 +388,7 @@ void MenuHandlePlantList(EncoderState_t s)
     {
         if (delta != 0)
         {
-            plantListId = (plantListId + delta + listCount) % listCount;
+            plantListId = (plantListId + delta + PlantStore_GetCount()) % PlantStore_GetCount();
             MenuDrawPlantName(plantListId);
             EncoderResetState();
         }
@@ -391,7 +396,7 @@ void MenuHandlePlantList(EncoderState_t s)
         if (s == BUTTON_PRESSED)
         {
             plantIsSelected = 1;
-            plantListId = (plantListId + delta + listCount) % listCount;
+            plantListId = (plantListId + delta + PlantStore_GetCount()) % PlantStore_GetCount();
             MenuDrawPlantListMenu();
             EncoderResetState();
         }
@@ -450,7 +455,7 @@ void MenuDrawPlantSettings(void)
 
     static char lastValueStr[16] = "";
 
-    int arrIdx = getVisibleIndex(&plantList[editedPlantId], plantMenuIndex);
+    int arrIdx = getVisibleIndex(PlantStore_Get(editedPlantId), plantMenuIndex);
 
 
     const PlantMenuItem *item = &plantMenu[arrIdx];
@@ -470,7 +475,11 @@ void MenuDrawPlantSettings(void)
 
     // Вторая строка — имя растения и стрелка
     I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
-    I2C_LCD_WriteString(I2C_LCD_1, plantList[editedPlantId].name[0] ? plantList[editedPlantId].name : "Unnamed");
+    {
+        const Plant_t *pp = PlantStore_Get(editedPlantId);
+        const char *name = (pp != NULL && pp->name[0] != 0) ? pp->name : "Unnamed";
+        I2C_LCD_WriteString(I2C_LCD_1, (char *)name);
+    }
     I2C_LCD_SetCursor(I2C_LCD_1, 15, 1);
     I2C_LCD_WriteChar(I2C_LCD_1, '>');
 
@@ -482,7 +491,7 @@ void MenuHandlePlantSettings(EncoderState_t s)
 	// если это новый экземпляр растения
 	if(newPlantCreated)
 	{
-		editedPlantId = listCount-1;
+		editedPlantId = PlantStore_GetCount() - 1;
 	    plantDirty = 1;
 		newPlantCreated = 0;
 	}
@@ -494,11 +503,19 @@ void MenuHandlePlantSettings(EncoderState_t s)
 		{
 			btnLongReported = 0;
 			MenuDrawPlantSettings();
+			PlantStore_Save();
 		}
 		return;
 	}
 
-	Plant_t *p = &plantList[editedPlantId];
+	Plant_t *p = PlantStore_Get(editedPlantId);
+	if (p == NULL)
+	{
+		currentMenu = MENU_MAIN;
+		I2C_LCD_Clear(I2C_LCD_1);
+		MenuDrawMainMenu();
+		return;
+	}
 	int delta = encoderDelta(s);
 
 	int arrIdx = getVisibleIndex(p, plantMenuIndex);
@@ -515,6 +532,9 @@ void MenuHandlePlantSettings(EncoderState_t s)
 		}
 		else
 		{
+			if (plantDirty)
+				PlantStore_Save();
+			plantDirty = 0;
 			currentMenu = MENU_MAIN;
 			I2C_LCD_Clear(I2C_LCD_1);
 			MenuDrawMainMenu();
@@ -567,9 +587,12 @@ void MenuHandlePlantSettings(EncoderState_t s)
         	break;
 
         case TYPE_STRING:
-        	PlantEditor_Enter(&plantList[editedPlantId]);
+        	PlantEditor_Enter(PlantStore_Get(editedPlantId));
         	break;
         case TYPE_NONE:
+        	if (plantDirty)
+        		PlantStore_Save();
+        	plantDirty = 0;
         	currentMenu = MENU_MAIN;
         	return;
         }
@@ -579,24 +602,29 @@ void MenuHandlePlantSettings(EncoderState_t s)
 
 void MenuDrawDeletePlant(uint8_t id)
 {
-	if (listCount == 0)
+	if (PlantStore_GetCount() == 0)
 	{
-	    I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
-	    I2C_LCD_WriteString(I2C_LCD_1, "No plants saved");
-	    currentMenu = MENU_MAIN;
-	    HAL_Delay(2000);
-	    return;
+		I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
+		I2C_LCD_WriteString(I2C_LCD_1, "No plants saved");
+		currentMenu = MENU_MAIN;
+		HAL_Delay(2000);
+		return;
 	}
+
+	I2C_LCD_Clear(I2C_LCD_1);
 
 	// Показать выбранное растение
 	I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
 	I2C_LCD_WriteString(I2C_LCD_1, "Delete plant?");
 	I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
-	I2C_LCD_WriteString(I2C_LCD_1, plantList[plantListId].name);
+	    {
+	    const Plant_t *p = PlantStore_Get(plantListId);
+	    I2C_LCD_WriteString(I2C_LCD_1, (char *)(p ? p->name : ""));
+	}
 
 	// Индикатор позиции (например: 2/5)
 	char buf[8];
-	snprintf(buf, sizeof(buf), "%d/%d", plantListId + 1, listCount);
+	snprintf(buf, sizeof(buf), "%d/%d", plantListId + 1, PlantStore_GetCount());
 	I2C_LCD_SetCursor(I2C_LCD_1, 12, 1);
 	I2C_LCD_WriteString(I2C_LCD_1, buf);
 }
@@ -619,14 +647,17 @@ void MenuHandleDeletePlant(EncoderState_t s)
 {
     int delta = encoderDelta(s);
 
-	if (listCount == 0)
+	if (PlantStore_GetCount() == 0)
+	{
 		MenuDrawDeletePlant(0);
+		return;
+	}
 
 	if (deleteConfirm == 0)
 	{
 	    if (delta != 0)
 	    {
-	        plantListId = (plantListId + delta + listCount) % listCount;
+	        plantListId = (plantListId + delta + PlantStore_GetCount()) % PlantStore_GetCount();
 	        MenuDrawDeletePlant(plantListId);
 
 	    }
@@ -652,12 +683,19 @@ void MenuHandleDeletePlant(EncoderState_t s)
     {
         if (deleteYes)
         {
-            PlantDeleteFromList(plantListId, plantList, &listCount);
+            PlantStore_Delete(plantListId);
+            if (plantListId >= PlantStore_GetCount())
+                plantListId = PlantStore_GetCount() ? PlantStore_GetCount() - 1U : 0U;
+            PlantStore_Save();
         }
 
         deleteConfirm = 0;
-        MenuDrawDeletePlant(plantListId);
+        plantIsSelected = 0;
+        currentMenu = MENU_PLANT_LIST;
+        I2C_LCD_Clear(I2C_LCD_1);
+        MenuDrawPlantName(plantListId);
         EncoderResetState();
+        return;
     }
 }
 

@@ -72,8 +72,10 @@ static void PlantEditor_EditChar(int delta)
     if (delta > 0)
         current = (current == 'Z') ? 'A' : (char)(current + 1);
     else if (delta < 0)
-        //это не баг а фича позволяет выбрать ascii символы
-        current = (current == 'Z') ? 'A' : (char)(current - 1);
+        if (current == 'A')
+            current = 'Z';
+        else
+            current = (char)(current - 1);
 
     name[nameCharIdx] = current;
     // nameCharIdx <= NAME_LAST_EDIT_IDX, поэтому nameCharIdx+1 <= MAX-1 — в границах
