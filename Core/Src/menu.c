@@ -10,9 +10,7 @@
 #include <stdio.h>
 
 MenuState currentMenu = MENU_CLOCK;
-static PlantSettings currentPlantSettings = PLANT_SETTINGS_NAME;
- 
-uint8_t plantDirty = 0;//флаг чернового экземпляра
+
 uint8_t newPlantCreated = 0;
 uint8_t plantListId = 0; // индекс активной структуры
 uint8_t plantIsSelected = 0; // растение в листе выбрано ?
@@ -28,110 +26,26 @@ static const char* mainMenuItems[] = {"Date settings", "Create plant", "Plant li
 static const char* listMenuItems[] = {"Settings editor", "Delete Plant", "Exit" };
 static const uint8_t mainMenuItemsCount =  sizeof(mainMenuItems)/sizeof(mainMenuItems[0]);
 static const uint8_t listMenuItemsCount = sizeof(listMenuItems)/sizeof(listMenuItems[0]);
- 
+
 
 // для фиксирования продолжительного нажатия кнопки
 static uint8_t lastBtnPhysical = 0;
 static uint32_t btnPressStartMs = 0;
 static uint8_t btnLongReported = 0;
 static const uint32_t longPressMs = 1000;
- 
-//пересмотреть саму необходимость работы с такой вот непонятной хуйнёй и для начала написать что попроще
-static const PlantMenuItem plantMenu[] = {
-    // Имя - особый случай, редактируется посимвольно в plant_editor
-    {PLANT_SETTINGS_NAME, "Name:", PlantIsVisible, TYPE_STRING, offsetof(Plant_t, name), 0, 0, 0},
-
-    // Булевы значения - теперь одной строкой! (хранятся в Plant_t.flags)
-    ITEM_BOOL(PLANT_SETTINGS_ACTIVE, "Active:", PlantIsVisible, PLANT_FLAG_IS_ACTIVE),
-    ITEM_BOOL(PLANT_SETTINGS_WORK_BY_TIMER, "Timer Mode:", PlantIsVisible, PLANT_FLAG_WORK_BY_TIMER),
-
-    // Числа - указываем лимиты прямо здесь
-    ITEM_U8(PLANT_SETTINGS_WATERING_DURATION, "Duration:", PlantIsWorkByTimer, wateringDuration, 0, 60, 1),
-    ITEM_U8(PLANT_SETTINGS_WATERING_FREQUENCY, "Freq:", PlantIsWorkByTimer, wateringFrequency, 0, 168, 1),
-
-    // Float
-    ITEM_FLOAT(PLANT_SETTINGS_TARGET_PH, "Target pH:", PlantIsPHControl, targetPH, 4.0, 9.0, 0.1),
-
-    // Кнопка выхода (без данных)
-    {PLANT_SETTINGS_BACK, "Back", PlantIsVisible, TYPE_NONE, 0, 0, 0, 0}
-};
-
-static const uint8_t plantMenuSize = sizeof(plantMenu)/sizeof(plantMenu[0]);
-static uint8_t plantMenuIndex = 0; // Current visible index
-static bool inValueEdit = false;
-static uint8_t editingVisibleIdx = 0;
-  
-void getValueStr(const PlantMenuItem *item, Plant_t *p, char *buff)
-{
-	void *ptr = (uint8_t*)p + item->offset;
-
-	switch(item->type)
-	{
-		case TYPE_BOOL: sprintf(buff, "%s", PlantGetFlag(p, (PlantFlags_t)item->offset) ? "yes" : "no");break;
-		case TYPE_UINT8: sprintf(buff, "%d", *(uint8_t*)ptr); break;
-		case TYPE_INT8: sprintf(buff, "%d", *(int8_t*)ptr); break;
-		case TYPE_FLOAT: sprintf(buff, "%1f", *(float*)ptr); break;
-		case TYPE_STRING: sprintf(buff, "%s", (char*)ptr); break;
-		default: buff[0] = 0;
-	}
-}
-
-void changeValue(const PlantMenuItem *item, Plant_t *p, int delta)
-{
-	void *ptr = (uint8_t*)p + item->offset;
-
-	if(item->type == TYPE_BOOL)
-	{
-		PlantFlags_t flag = (PlantFlags_t)item->offset;
-		PlantSetFlag(p, flag, !PlantGetFlag(p, flag));
-	}
-	else if(item->type == TYPE_UINT8)
-	{
-		int val = *(uint8_t*)ptr +(delta *(int)item->step);
-		if (val < item->minVal) val = item->minVal;
-		if (val > item->maxVal) val = item->maxVal;
-		*(uint8_t*)ptr = (uint8_t)val;
-	}
-	else if(item->type == TYPE_FLOAT)
-	{
-		float val = *(float*)ptr + (delta * item->step);
-		if(val < item->minVal)val = item->minVal;
-		if(val > item->maxVal)val = item->maxVal;
-		*(float*)ptr = val;
-	}
-}
-
-static int getVisibleCount(Plant_t *p) {
-    int count = 0;
-    for (int i = 0; i < plantMenuSize; i++) {
-        if (plantMenu[i].isVisible(p)) count++;
-    }
-    return count;
-}
- 
-static int getVisibleIndex(Plant_t *p, int targetIdx) {
-    int vis = 0;
-    for (int i = 0; i < plantMenuSize; i++) {
-        if (plantMenu[i].isVisible(p)) {
-            if (vis == targetIdx) return i;
-            vis++;
-        }
-    }
-    return -1;
-}
 
 void MenuInit(void)
 {
- 
+
 	if(!DS1302_IsTimeValid())
 	{
- 
+
 		DateTime_t zeroTime = {0,0,0,0,0,0,0};
 		HAL_Delay(20);
 		DS1302_SetTime(&zeroTime);// всё по нолям
 		DS1302_ClockHalt(STOP);
 		currentMenu = MENU_CLOCK;
- 
+
 	}
 	else
 	{
@@ -139,7 +53,7 @@ void MenuInit(void)
 		currentMenu = MENU_CLOCK;
 	}
 }
- 
+
 void MenuUpdate(void)
 {
     EncoderUpdate();
@@ -169,10 +83,10 @@ void MenuUpdate(void)
     }
 
 }
- 
+
 void MenuDrawClock(void)
 {
- 
+
     char buf[17];
     DateTime_t t;
     DS1302_GetTime(&t);
@@ -306,20 +220,20 @@ void MenuHandleAddPlant(EncoderState_t s)
 
        if (editDelta == 0)
        {
-    	    if (PlantStore_GetCount() >= PLANT_STORE_CAPACITY)
-    	    {
-    	        I2C_LCD_Clear(I2C_LCD_1);
-    	        I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
-    	        I2C_LCD_WriteString(I2C_LCD_1, "Plant list full");
-    	        HAL_Delay(2000);
+    	   if (PlantStore_GetCount() >= PLANT_STORE_CAPACITY)
+    	   {
+    	       I2C_LCD_Clear(I2C_LCD_1);
+    	       I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
+    	       I2C_LCD_WriteString(I2C_LCD_1, "Plant list full");
+    	       HAL_Delay(2000);
 
-    	        currentMenu = MENU_MAIN;
-    	        I2C_LCD_Clear(I2C_LCD_1);
-    	        MenuDrawMainMenu();
-    	        return;
-    	    }
-    	    else
-    	    {
+    	       currentMenu = MENU_MAIN;
+    	       I2C_LCD_Clear(I2C_LCD_1);
+    	       MenuDrawMainMenu();
+    	       return;
+    	   }
+    	   else
+    	   {
     	    	Plant_t newPlant = {0};
     	    	snprintf(newPlant.name, sizeof(newPlant.name), "Unnamed%d", PlantStore_GetCount());
     	    	if (PlantStore_Add(&newPlant) != PLANT_STORE_OK)
@@ -329,13 +243,10 @@ void MenuHandleAddPlant(EncoderState_t s)
     	    		MenuDrawMainMenu();
     	    		return;
     	    	}
-    	    	   plantMenuIndex = 0;
-    	    	   I2C_LCD_Clear(I2C_LCD_1);
     	    	newPlantCreated = 1;
     	    	currentMenu = MENU_PLANT_SETTINGS;
-    	    	MenuDrawPlantSettings();
     	    	return;
-    	    }
+    	   }
        }
        else
        {
@@ -420,6 +331,7 @@ void MenuHandlePlantList(EncoderState_t s)
             editedPlantId = plantListId;
             currentMenu = MENU_PLANT_SETTINGS;
             plantIsSelected = 0; // Сброс состояния выбора при выходе из подменю
+            PlantEditor_Enter(PlantStore_Get(editedPlantId));
             MenuDrawPlantSettings();
             EncoderResetState();
         }
@@ -447,31 +359,13 @@ void MenuHandlePlantList(EncoderState_t s)
 }
 
 
-// здесь отрисовывается только label из plantMenu
+
 void MenuDrawPlantSettings(void)
 {
-	//почистил экран
     I2C_LCD_Clear(I2C_LCD_1);
 
-    static char lastValueStr[16] = "";
-
-    int arrIdx = getVisibleIndex(PlantStore_Get(editedPlantId), plantMenuIndex);
-
-
-    const PlantMenuItem *item = &plantMenu[arrIdx];
-    const char *valueStr = item->label;
-
-    // Только если значение изменилось — перерисовываем
-    if (strcmp(valueStr, lastValueStr) != 0) {
-        I2C_LCD_Clear(I2C_LCD_1);
-        I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
-        I2C_LCD_WriteString(I2C_LCD_1, item->label);
-    }
-
-    if(item->type != TYPE_NONE)
-    {
-
-    }
+    I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
+    I2C_LCD_WriteString(I2C_LCD_1, (char *)PlantEditor_GetLabel());
 
     // Вторая строка — имя растения и стрелка
     I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
@@ -482,29 +376,17 @@ void MenuDrawPlantSettings(void)
     }
     I2C_LCD_SetCursor(I2C_LCD_1, 15, 1);
     I2C_LCD_WriteChar(I2C_LCD_1, '>');
-
 }
 
 void MenuHandlePlantSettings(EncoderState_t s)
 {
 
-	// если это новый экземпляр растения
-	if(newPlantCreated)
+	if (newPlantCreated)
 	{
 		editedPlantId = PlantStore_GetCount() - 1;
-	    plantDirty = 1;
 		newPlantCreated = 0;
-	}
-
-	// пока активен редактор растения — события принадлежат ему
-	if (PlantEditor_IsActive())
-	{
-		if (PlantEditor_Handle(encoderDelta(s), (s == BUTTON_PRESSED), btnLongReported) == PLANT_EDITOR_DONE)
-		{
-			btnLongReported = 0;
-			MenuDrawPlantSettings();
-			PlantStore_Save();
-		}
+		PlantEditor_Enter(PlantStore_Get(editedPlantId));
+		MenuDrawPlantSettings();
 		return;
 	}
 
@@ -516,88 +398,38 @@ void MenuHandlePlantSettings(EncoderState_t s)
 		MenuDrawMainMenu();
 		return;
 	}
-	int delta = encoderDelta(s);
 
-	int arrIdx = getVisibleIndex(p, plantMenuIndex);
-	const PlantMenuItem *item = &plantMenu[arrIdx];
-
-    if (btnLongReported)
+	if (!PlantEditor_IsActive())
 	{
-		btnLongReported = 0;
-		if (inValueEdit)
-		{
-			inValueEdit = false;
-			plantDirty = 1;
-			MenuDrawPlantSettings();
-		}
-		else
-		{
-			if (plantDirty)
-				PlantStore_Save();
-			plantDirty = 0;
-			currentMenu = MENU_MAIN;
-			I2C_LCD_Clear(I2C_LCD_1);
-			MenuDrawMainMenu();
-		}
+		PlantEditor_Enter(p);
+		MenuDrawPlantSettings();
 		return;
 	}
 
-	if (delta !=0)
+	int delta = encoderDelta(s);
+	uint8_t buttonPressed = (s == BUTTON_PRESSED);
+
+	if (delta == 0 && !buttonPressed && !btnLongReported)
+		return;
+
+	if (PlantEditor_Handle(delta, buttonPressed, btnLongReported) == PLANT_EDITOR_DONE)
 	{
-		if(inValueEdit)
+		btnLongReported = 0;
+		if (PlantEditor_IsDirty())
 		{
-	         changeValue(item, p, delta);
-	         MenuDrawPlantSettings();
-	    }
-		else
-	    {
-	         int visCount = getVisibleCount(p);
-	         plantMenuIndex = (plantMenuIndex + delta + visCount) % visCount;
-	         MenuDrawPlantSettings();
-	    }
-	    EncoderResetState();
+			PlantStore_Save();
+			PlantEditor_ClearDirty();
+		}
+		currentMenu = MENU_MAIN;
+		I2C_LCD_Clear(I2C_LCD_1);
+		MenuDrawMainMenu();
 	}
-	if (s == BUTTON_PRESSED)
+	else
 	{
-        EncoderResetState();
-        if(inValueEdit) // нзх мне вообще этот кухок кода ?
-        {
-            inValueEdit = false;
-            plantDirty = 1;
-            MenuDrawPlantSettings();
-            return;
-        }
+		MenuDrawPlantSettings();
+		btnLongReported = 0;
+	}
 
-        switch(item->type)
-        {
-        case TYPE_BOOL:
-        	changeValue(item, p, 1);
-        	plantDirty = 1;
-        	MenuDrawPlantSettings();
-        	break;
-        case TYPE_UINT8:
-        	inValueEdit = true;
-        	editingVisibleIdx = plantMenuIndex;
-        	MenuDrawPlantSettings();
-        	break;
-        case TYPE_FLOAT:
-        	inValueEdit = true;
-        	editingVisibleIdx = plantMenuIndex;
-        	MenuDrawPlantSettings();
-        	break;
-
-        case TYPE_STRING:
-        	PlantEditor_Enter(PlantStore_Get(editedPlantId));
-        	break;
-        case TYPE_NONE:
-        	if (plantDirty)
-        		PlantStore_Save();
-        	plantDirty = 0;
-        	currentMenu = MENU_MAIN;
-        	return;
-        }
-
-     }
 }
 
 void MenuDrawDeletePlant(uint8_t id)
@@ -649,8 +481,8 @@ void MenuHandleDeletePlant(EncoderState_t s)
 
 	if (PlantStore_GetCount() == 0)
 	{
-		MenuDrawDeletePlant(0);
-		return;
+	    MenuDrawDeletePlant(0);
+	    return;
 	}
 
 	if (deleteConfirm == 0)
@@ -672,31 +504,31 @@ void MenuHandleDeletePlant(EncoderState_t s)
 	    return;
 	}
 
-    if (delta != 0)
-    {
-        deleteYes = !deleteYes; // переключение Yes <-> No
-        MenuDrawDeleteConfirm(plantListId, deleteYes);
-        EncoderResetState();
-    }
+	if (delta != 0)
+	{
+	    deleteYes = !deleteYes; // переключение Yes <-> No
+	    MenuDrawDeleteConfirm(plantListId, deleteYes);
+	    EncoderResetState();
+	}
 
-    if (s == BUTTON_PRESSED)
-    {
-        if (deleteYes)
-        {
-            PlantStore_Delete(plantListId);
-            if (plantListId >= PlantStore_GetCount())
-                plantListId = PlantStore_GetCount() ? PlantStore_GetCount() - 1U : 0U;
-            PlantStore_Save();
-        }
+	if (s == BUTTON_PRESSED)
+	{
+	    if (deleteYes)
+	    {
+	        PlantStore_Delete(plantListId);
+	        if (plantListId >= PlantStore_GetCount())
+	            plantListId = PlantStore_GetCount() ? PlantStore_GetCount() - 1U : 0U;
+	        PlantStore_Save();
+	    }
 
-        deleteConfirm = 0;
-        plantIsSelected = 0;
-        currentMenu = MENU_PLANT_LIST;
-        I2C_LCD_Clear(I2C_LCD_1);
-        MenuDrawPlantName(plantListId);
-        EncoderResetState();
-        return;
-    }
+	    deleteConfirm = 0;
+	    plantIsSelected = 0;
+	    currentMenu = MENU_PLANT_LIST;
+	    I2C_LCD_Clear(I2C_LCD_1);
+	    MenuDrawPlantName(plantListId);
+	    EncoderResetState();
+	    return;
+	}
 }
 
 void handleButtonLongShort(void)
@@ -731,4 +563,3 @@ int encoderDelta(EncoderState_t s)
 	if (s == COUNTERCLOCKWISE) return -1;
 	return 0;
 }
-

@@ -3,7 +3,7 @@
  *
  *   gcc -Itest -ICore/Inc test/test_plant_editor.c Core/Src/plant_editor.c -o test_plant_editor
  *
- * Стубы: plantDirty (menu.c), EncoderResetState (encoder.c), I2C_LCD_* (драйвер).
+ * Стубы: EncoderResetState (encoder.c), I2C_LCD_* (драйвер).
  */
 #include <stdint.h>
 #include <stdbool.h>
@@ -18,8 +18,6 @@
 #define NAME_LAST_EDIT_IDX_TEST (PLANT_NAME_MAX_LEN - 2)
 
 /* ---------- stubs ---------- */
-uint8_t plantDirty = 0;
-
 static int g_encoder_resets = 0;
 void EncoderResetState(void) { g_encoder_resets++; }
 
@@ -28,6 +26,12 @@ void I2C_LCD_Clear(uint8_t i) { (void)i; g_lcd_clears++; }
 void I2C_LCD_SetCursor(uint8_t i, uint8_t c, uint8_t r) { (void)i; (void)c; (void)r; }
 void I2C_LCD_WriteString(uint8_t i, char *s) { (void)i; (void)s; }
 void I2C_LCD_WriteChar(uint8_t i, char ch) { (void)i; (void)ch; }
+
+bool PlantIsVisible(const Plant_t *p) { (void)p; return true; }
+bool PlantIsWorkByTimer(const Plant_t *p) { (void)p; return false; }
+bool PlantIsPHControl(const Plant_t *p) { (void)p; return false; }
+bool PlantGetFlag(const Plant_t *p, PlantFlags_t flag) { (void)p; (void)flag; return false; }
+void PlantSetFlag(Plant_t *p, PlantFlags_t flag, bool enable) { (void)p; (void)flag; (void)enable; }
 
 /* ---------- harness ---------- */
 static int g_run = 0, g_failed = 0;
@@ -62,7 +66,7 @@ typedef struct {
 
 static void reset_state(void)
 {
-    plantDirty = 0;
+    PlantEditor_ClearDirty();
     g_encoder_resets = 0;
     g_lcd_clears = 0;
 }
@@ -86,6 +90,13 @@ static bool canary_ok(const Plant_t *p)
         if (w->canary[i] != (char)0xAA)
             return false;
     return true;
+}
+
+/* Войти в редактирование имени: кнопка на NAME (первый видимый пункт) */
+static void enter_name_edit(Plant_t *p)
+{
+    (void)p;
+    PlantEditor_Handle(0, 1, 0);
 }
 
 /* вращение CW до целевого символа в слоте (не более 28 шагов) */
@@ -119,16 +130,20 @@ static void test_lifecycle(void)
     PlantEditor_Enter(NULL);
     CHECK_TRUE(!PlantEditor_IsActive(), "Enter(NULL) не активирует");
     CHECK_EQ(0, g_lcd_clears, "Enter(NULL) не рисует");
-    CHECK_EQ(0, plantDirty, "Enter(NULL) не меняет plantDirty");
+    CHECK_EQ(0, PlantEditor_IsDirty(), "Enter(NULL) не меняет plantDirty");
 
     Plant_t *p = new_plant("AB");
     PlantEditor_Enter(p);
     CHECK_TRUE(PlantEditor_IsActive(), "Enter активирует");
-    CHECK_EQ(1, g_lcd_clears, "Enter рисует один раз");
+    // Режим навигации не рисует LCD (рисует меню)
+
+    // Вход в редактирование имени: кнопка на NAME (первый видимый пункт)
+    enter_name_edit(p);
+    CHECK_EQ(1, g_lcd_clears, "вход в редакт имени рисует");
 
     CHECK_EQ(PLANT_EDITOR_DONE, PlantEditor_Handle(0, 0, 1), "long press завершает");
     CHECK_TRUE(!PlantEditor_IsActive(), "после long press неактивен");
-    CHECK_EQ(1, plantDirty, "long press ставит plantDirty");
+    CHECK_EQ(1, PlantEditor_IsDirty(), "long press ставит plantDirty");
     CHECK_TRUE(g_encoder_resets >= 1, "long press сбрасывает энкодер");
 
     CHECK_EQ(PLANT_EDITOR_DONE, PlantEditor_Handle(1, 0, 0), "Handle после DONE: DONE");
@@ -142,17 +157,20 @@ static void test_empty_name(void)
 
     Plant_t *p = new_plant("");
     PlantEditor_Enter(p);
+    enter_name_edit(p);
 
+    // Пустое имя: подтверждение завершает без грязного флага
     CHECK_EQ(PLANT_EDITOR_DONE, PlantEditor_Handle(0, 1, 0), "пустое имя: подтверждение завершает");
     CHECK_TRUE(!PlantEditor_IsActive(), "после подтверждения пустого имени неактивен");
-    CHECK_EQ(0, plantDirty, "подтверждение пустого имени не ставит plantDirty");
+    CHECK_EQ(0, PlantEditor_IsDirty(), "подтверждение пустого имени не ставит plantDirty");
 
     reset_state();
     PlantEditor_Enter(p);
+    enter_name_edit(p);
     CHECK_EQ(PLANT_EDITOR_ACTIVE, PlantEditor_Handle(1, 0, 0), "пустой слот: вращение редактирует");
-    CHECK_STREQ("A", p->name, "первый поворот CW пустого слота ставит 'A'");
+    CHECK_STREQ("B", p->name, "первый поворот CW пустого слота ставит 'B'");
     CHECK_TRUE(p->name[1] == '\0', "терминатор после первого символа");
-    CHECK_EQ(1, plantDirty, "ввод символа ставит plantDirty");
+    CHECK_EQ(1, PlantEditor_IsDirty(), "ввод символа ставит plantDirty");
     CHECK_TRUE(canary_ok(p), "canary цел");
 }
 
@@ -163,23 +181,24 @@ static void test_char_cycle(void)
 
     Plant_t *p = new_plant("");
     PlantEditor_Enter(p);
+    enter_name_edit(p);
 
-    PlantEditor_Handle(1, 0, 0); /* '' -> 'A' */
-    PlantEditor_Handle(1, 0, 0); /* 'A' -> 'B' */
-    spin_cw(p, 0, 'Z');          /* 'B' -> ... -> 'Z' */
+    PlantEditor_Handle(1, 0, 0); /* '' -> 'B' */
+    PlantEditor_Handle(1, 0, 0); /* 'B' -> 'C' */
+    spin_cw(p, 0, 'Z');          /* 'C' -> ... -> 'Z' */
     CHECK_STREQ("Z", p->name, "CW до 'Z'");
 
     PlantEditor_Handle(1, 0, 0);
-    CHECK_STREQ(" ", p->name, "'Z' CW -> ' '");
+    CHECK_STREQ("A", p->name, "'Z' CW -> 'A'");
 
     PlantEditor_Handle(1, 0, 0);
-    CHECK_STREQ("A", p->name, "' ' CW -> 'A'");
+    CHECK_STREQ("B", p->name, "'A' CW -> 'B'");
 
     PlantEditor_Handle(-1, 0, 0);
-    CHECK_STREQ(" ", p->name, "'A' CCW -> ' '");
+    CHECK_STREQ("A", p->name, "'B' CCW -> 'A'");
 
     PlantEditor_Handle(-1, 0, 0);
-    CHECK_STREQ("Z", p->name, "' ' CCW -> 'Z'");
+    CHECK_STREQ("Z", p->name, "'A' CCW -> 'Z'");
 
     PlantEditor_Handle(-1, 0, 0);
     CHECK_STREQ("Y", p->name, "'Z' CCW -> 'Y'");
@@ -199,6 +218,7 @@ static void test_max_length(void)
 
     Plant_t *p = new_plant(full);
     PlantEditor_Enter(p);
+    enter_name_edit(p);
 
     for (uint8_t i = 0; i < NAME_LAST_EDIT_IDX_TEST; i++)
         CHECK_EQ(PLANT_EDITOR_ACTIVE, PlantEditor_Handle(0, 1, 0), "сдвиг к последнему слоту");
@@ -211,7 +231,7 @@ static void test_max_length(void)
 
     CHECK_EQ(PLANT_EDITOR_DONE, PlantEditor_Handle(0, 1, 0), "кнопка в последнем слоте завершает");
     CHECK_TRUE(!PlantEditor_IsActive(), "неактивен после завершения");
-    CHECK_EQ(1, plantDirty, "plantDirty после правки");
+    CHECK_EQ(1, PlantEditor_IsDirty(), "plantDirty после правки");
     CHECK_TRUE(canary_ok(p), "canary цел при максимальной длине");
 }
 
@@ -222,6 +242,7 @@ static void test_button_advance(void)
 
     Plant_t *p = new_plant("AB");
     PlantEditor_Enter(p);
+    enter_name_edit(p);
 
     for (int i = 0; i < 14; i++)
         CHECK_EQ(PLANT_EDITOR_ACTIVE, PlantEditor_Handle(0, 1, 0), "кнопка сдвигает курсор");
@@ -238,7 +259,11 @@ static void test_draw_cache(void)
 
     Plant_t *p = new_plant("AB");
     PlantEditor_Enter(p);
-    CHECK_EQ(1, g_lcd_clears, "первый Enter: 1 перерисовка");
+    // Навигация не рисует
+    CHECK_EQ(0, g_lcd_clears, "вход в навигацию не рисует");
+
+    enter_name_edit(p);
+    CHECK_EQ(1, g_lcd_clears, "вход в редакт имени: 1 перерисовка");
 
     PlantEditor_Handle(1, 0, 0); /* 'A'->'B', имя "BB" */
     CHECK_EQ(2, g_lcd_clears, "правка символа: перерисовка");
@@ -247,7 +272,11 @@ static void test_draw_cache(void)
     CHECK_EQ(2, g_lcd_clears, "завершение не рисует");
 
     PlantEditor_Enter(p); /* повторный вход с тем же именем и курсором */
-    CHECK_EQ(3, g_lcd_clears, "повторный Enter принудительно перерисовывает");
+    // Навигация не рисует, кэш инвалидирован
+    CHECK_EQ(2, g_lcd_clears, "повторный Enter не рисует сам по себе");
+
+    enter_name_edit(p);
+    CHECK_EQ(3, g_lcd_clears, "повторный вход в редакт имени принудительно перерисовывает");
 }
 
 int main(void)

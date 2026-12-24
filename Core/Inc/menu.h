@@ -1,10 +1,3 @@
-/*
- * menu.h
- *
- *  Created on: Jul 10, 2025
- *      Author: DELL
- */
-
 #ifndef INC_MENU_H_
 #define INC_MENU_H_
 
@@ -13,28 +6,10 @@
 #include "ds1302.h"
 #include "time_settings.h"
 #include "I2C_LCD.h"
-#include "encoder.h"
 #include "plant.h"
 #include <stdint.h>
 #include <string.h>
 #include <stddef.h>
-
-// TYPE_BOOL хранит в offset номер флага PLANT_FLAG_* (bool-поля переехали в Plant_t.flags)
-#define ITEM_BOOL(id, txt, vis, flag) \
-	{id, txt, vis, TYPE_BOOL, (size_t)(flag), 0, 0, 0}
-#define ITEM_U8(id, txt, vis, field, min, max, step) \
-	{id, txt, vis, TYPE_UINT8, offsetof(Plant_t, field), min, max, step}
-#define ITEM_FLOAT(id, txt, vis, field, min, max, step) \
-	{id, txt, vis, TYPE_FLOAT, offsetof(Plant_t, field), min, max, step}
-
-typedef enum{
-	TYPE_NONE,
-	TYPE_BOOL,
-	TYPE_UINT8,
-	TYPE_INT8,
-	TYPE_FLOAT,
-	TYPE_STRING
-}ItemType;
 
 typedef enum{
 	MENU_CLOCK,
@@ -46,70 +21,6 @@ typedef enum{
     MENU_PLANT_SETTINGS,
 	MENU_EXIT
 }MenuState;
-
-
-typedef enum {
-    // Общие
-    PLANT_SETTINGS_NAME,
-    PLANT_SETTINGS_ID,
-    PLANT_SETTINGS_ACTIVE,
-
-    // Полив по таймеру
-    PLANT_SETTINGS_WORK_BY_TIMER,
-    PLANT_SETTINGS_WATERING_DURATION,
-    PLANT_SETTINGS_WATERING_FREQUENCY,
-
-    // Полив по датчику влажности
-    PLANT_SETTINGS_WORK_BY_MOISTURE_SENSOR,
-
-    // Освещение
-    PLANT_SETTINGS_DAYLIGHT_CONTROL,
-
-    // Температура воздуха
-    PLANT_SETTINGS_TEMPERATURE_CONTROL,
-
-	PLANT_SETTINGS_GIDROPONIC_MODE,
-
-    // pH раствора
-    PLANT_SETTINGS_TARGET_PH,
-
-    // EC регулирование
-    PLANT_SETTINGS_EC_CONTROL,
-
-    // Аэрация
-    PLANT_SETTINGS_AERATION_CONTROL,
-
-    // Уровень воды
-    PLANT_SETTINGS_WATERLEVEL_CONTROL,
-    PLANT_SETTINGS_AUTO_REFILL,
-
-    // Температура раствора
-    PLANT_SETTINGS_SOLUTION_TEMPERATURE,
-
-    // УФ стерилизация
-    PLANT_SETTINGS_UV_STERILIZATION,
-
-    // UPS
-    PLANT_SETTINGS_UNINTERRUPTABLE_SUPPLY,
-
-    // Возврат назад
-    PLANT_SETTINGS_BACK
-} PlantSettings;
-
-typedef struct{
-	PlantSettings id;
-	const char *label;
-
-	bool (*isVisible)(const Plant_t *plant);
-
-	ItemType type;  //DataType
-	size_t offset;	//offset in Plant_t
-
-	float minVal;
-	float maxVal;
-	float step;
-
-} PlantMenuItem;
 
 void MenuInit(void);
 void MenuUpdate(void);

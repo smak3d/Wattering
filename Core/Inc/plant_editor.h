@@ -1,10 +1,3 @@
-/*
- * plant_editor.h
- *
- *  Модуль редактирования растения.
- *  На текущем этапе реализовано редактирование названия.
- */
-
 #ifndef INC_PLANT_EDITOR_H_
 #define INC_PLANT_EDITOR_H_
 
@@ -20,5 +13,8 @@ typedef enum{
 void PlantEditor_Enter(Plant_t *plant);
 bool PlantEditor_IsActive(void);
 PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t longPressed);
+const char *PlantEditor_GetLabel(void);
+bool PlantEditor_IsDirty(void);
+void PlantEditor_ClearDirty(void);
 
 #endif /* INC_PLANT_EDITOR_H_ */
