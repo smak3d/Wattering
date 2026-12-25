@@ -330,6 +330,9 @@ static PlantEditorResult wt_handle(int delta, uint8_t buttonPressed, uint8_t lon
 		{
 			if (s_wtOption == 1)
 			{
+				/* In исключает Now: выбор In отменяет ранее
+				 * отложенный немедленный полив. */
+				s_wtNowPending = false;
 				wt_init_time_from_work_or_rtc();
 				s_wtState = WT_EDIT_HOUR;
 			}
@@ -433,6 +436,9 @@ void PlantEditor_Enter(Plant_t *plant)
     s_wtOption = 0;
     s_wtState = WT_IDLE;
     s_wtInSet = false;
+    /* Now живёт только внутри одной сессии редактора: новый вход не
+     * наследует отложенное намерение предыдущей сессии. */
+    s_wtNowPending = false;
     wt_init_time_from_work_or_rtc();
     // Инвалидация кэша: принудительная полная перерисовка при каждом входе,
     // независимо от предыдущего состояния LCD
@@ -453,6 +459,11 @@ bool PlantEditor_IsDirty(void)
 void PlantEditor_ClearDirty(void)
 {
     memcpy(&origPlant, &workPlant, sizeof(origPlant));
+}
+
+bool PlantEditor_HasPendingAction(void)
+{
+    return s_wtNowPending;
 }
 
 const char *PlantEditor_GetLabel(void)
@@ -555,31 +566,39 @@ bool PlantEditor_Commit(void)
 	if (idx < 0)
 		return false;
 
-	DateTime_t now;
-	DS1302_GetTime(&now);
-	bool rtcValid = DS1302_IsTimeValid() != 0;
 	uint32_t t0 = 0;
 
-	/* Если пользователь выбрал Now — точка отсчёта = текущий момент RTC. */
+	/* Если пользователь выбрал Now — точка отсчёта T0 по актуальному RTC.
+	 * RTC недействителен — прерываем Commit с ошибкой, не сбрасывая намерение
+	 * Now (повтор Save возможен после появления валидного времени). */
 	if (s_wtNowPending)
 	{
-		if (rtcValid)
-		{
-			t0 = Watering_ComputeEpochToday(now.hour, now.min);
-			workPlant.wateringStartTime = t0;
-			workPlant.wateringTimerInitialized = 1;
-		}
-		s_wtNowPending = false;
+		if (!DS1302_IsTimeValid())
+			return false;
+
+		DateTime_t now;
+		DS1302_GetTime(&now);
+		t0 = Watering_ComputeEpochToday(now.hour, now.min);
+		workPlant.wateringStartTime = t0;
+		workPlant.wateringTimerInitialized = 1;
 	}
 
-	/* Записать итоговую рабочую копию в acting-экземпляр PlantStore. */
+	/* Итоговая конфигурация сформирована в workPlant отдельно от исходного объекта.
+	 * Сохраняем исходный образ Store, чтобы при отказе Flash восстановить его. */
+	Plant_t original = *editPlant;
+
+	/* Пишем итоговую конфигурацию во Flash через экземпляр Store. */
 	memcpy(editPlant, &workPlant, sizeof(workPlant));
-
-	/* Записать конфигурацию во Flash. */
 	if (!PlantStore_SavePlant((uint8_t)idx))
+	{
+		/* Отказ записи: восстановить исходный объект PlantStore.
+		 * Рабочая копия, отложенные действия, dirty и редактор не сбрасываются —
+		 * Save можно повторить. */
+		memcpy(editPlant, &original, sizeof(original));
 		return false;
+	}
 
-	/* Применить конфигурацию к работающей системе. */
+	/* Применить конфигурацию к работающей системе (расписание / насос). */
 	if (Plant_GetWateringMode(&workPlant) == WATERING_MODE_TIMER
 	    && workPlant.wateringTimerInitialized)
 	{
@@ -595,10 +614,27 @@ bool PlantEditor_Commit(void)
 		}
 	}
 
+	/* Сохранение и применение отложенного действия завершены — только теперь
+	 * снимаем флаг. При любом отказе выше намерение Now сохраняется. */
+	s_wtNowPending = false;
+
 	/* Снимок исходного состояния обновляется: изменения закоммичены. */
 	memcpy(&origPlant, &workPlant, sizeof(origPlant));
 
 	return true;
+}
+
+void PlantEditor_Discard(void)
+{
+	/* Сбросить отложенные действия текущей сессии (Now, подтверждённый In). */
+	s_wtNowPending = false;
+	s_wtInSet = false;
+	s_wtState = WT_IDLE;
+
+	/* Закрыть редактор, не сохраняя рабочую копию в PlantStore. */
+	active = false;
+	editPlant = 0;
+	EncoderResetState();
 }
 
 PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t longPressed)

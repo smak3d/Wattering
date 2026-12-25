@@ -20,7 +20,17 @@ int8_t PlantEditor_WateringTimeSegment(void);
 bool PlantEditor_IsDirty(void);
 void PlantEditor_ClearDirty(void);
 
+/* Признак отложенного действия, которое будет применено только при Commit
+ * (например, пуск насоса "Теперь"), и не отражён в PlantEditor_IsDirty(). */
+bool PlantEditor_HasPendingAction(void);
+
 /* Применить рабочую копию, записать в PlantStore и применить к системе (Save). */
 bool PlantEditor_Commit(void);
+
+/* Отменить все изменения сессии: отбросить рабочую копию, сбросить отложенные
+ * действия (Now / подтверждённый In), закрыть редактор.
+ * PlantStore не изменяется, PlantStore_SavePlant/Save не вызываются,
+ * расписание и насос/клапаны не применяются. */
+void PlantEditor_Discard(void);
 
 #endif /* INC_PLANT_EDITOR_H_ */

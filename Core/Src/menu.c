@@ -452,6 +452,58 @@ void MenuHandlePlantSettings(EncoderState_t s)
 		return;
 	}
 
+	if (saveConfirm)
+	{
+		/* Диалог Save / Discard при выходе из PlantEditor.
+		 * Все события энкодера обрабатываются диалогом, а не редактором. */
+		int delta = (s == CLOCKWISE) ? 1 : (s == COUNTERCLOCKWISE) ? -1 : 0;
+
+		if (delta != 0)
+		{
+			saveYes = !saveYes; /* переключение Save <-> Discard */
+			MenuDrawSaveConfirm();
+			EncoderResetState();
+			return;
+		}
+
+		if (s == BUTTON_PRESSED)
+		{
+			/* Коротким нажатием подтверждать выбранный пункт. */
+			if (!saveYes)
+			{
+				/* Discard: отменить сессию, не меняя PlantStore. */
+				PlantEditor_Discard();
+				saveConfirm = 0;
+				currentMenu = MENU_MAIN;
+				I2C_LCD_Clear(I2C_LCD_1);
+				MenuDrawMainMenu();
+				EncoderResetState();
+				return;
+			}
+
+			/* Save: закоммитить рабочую копию. */
+			if (!PlantEditor_Commit())
+			{
+				/* Ошибка записи во Flash: не закрываем редактор,
+				 * не сбрасываем рабочую копию, отложенные действия и dirty,
+				 * оставляем возможность повторить Save. */
+				EncoderResetState();
+				return;
+			}
+
+			/* Успех: закрыть редактор и выйти в главное меню. */
+			PlantEditor_Discard();
+			saveConfirm = 0;
+			currentMenu = MENU_MAIN;
+			I2C_LCD_Clear(I2C_LCD_1);
+			MenuDrawMainMenu();
+			EncoderResetState();
+			return;
+		}
+
+		return;
+	}
+
 	if (!PlantEditor_IsActive())
 	{
 		PlantEditor_Enter(p);
@@ -467,7 +519,7 @@ void MenuHandlePlantSettings(EncoderState_t s)
 
 	if (PlantEditor_Handle(delta, buttonPressed, longPressed) == PLANT_EDITOR_DONE)
 	{
-		if (!PlantEditor_IsDirty())
+		if (!PlantEditor_IsDirty() && !PlantEditor_HasPendingAction())
 		{
 			currentMenu = MENU_MAIN;
 			I2C_LCD_Clear(I2C_LCD_1);
