@@ -320,35 +320,6 @@ void Watering_Update(void)
     }
 }
 
-bool Watering_NeedsTimerInit(const Plant_t *before, const Plant_t *after)
-{
-    if (!after || !before)
-        return false;
-
-    if (!PlantIsActive(after))
-        return false;
-    if (Plant_GetWateringMode(after) != WATERING_MODE_TIMER)
-        return false;
-    if (after->wateringFrequency == 0)
-        return false;
-
-    /* Never initialized — first activation in TIMER mode */
-    if (!after->wateringTimerInitialized)
-        return true;
-
-    /* Frequency changed while already in TIMER mode → re-init */
-    if (Plant_GetWateringMode(before) == WATERING_MODE_TIMER &&
-        before->wateringFrequency != after->wateringFrequency)
-        return true;
-
-    /* MOISTURE → TIMER with frequency change → re-init */
-    if (Plant_GetWateringMode(before) == WATERING_MODE_MOISTURE &&
-        before->wateringFrequency != after->wateringFrequency)
-        return true;
-
-    return false;
-}
-
 void Watering_StartNow(uint8_t plantIndex)
 {
     /* Не перезаписывать активную операцию полива */

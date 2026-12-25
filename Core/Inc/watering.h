@@ -9,8 +9,6 @@ void Watering_Init(void);
 void Watering_Update(void);
 
 
-bool Watering_NeedsTimerInit(const Plant_t *before, const Plant_t *after);
-
 /* Начать полив "сейчас": зафиксировать текущее время RTC как точку отсчёта
  * T0 и сразу запустить насос. Блокируется при длительности 0. */
 void Watering_StartNow(uint8_t plantIndex);

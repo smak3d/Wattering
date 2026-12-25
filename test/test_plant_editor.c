@@ -13,6 +13,9 @@
 #include "plant_editor.h"
 #include "I2C_LCD.h"
 #include "encoder.h"
+#include "ds1302.h"
+#include "plant_store.h"
+#include "watering.h"
 
 /* зеркало NAME_LAST_EDIT_IDX из plant_editor.c (не экспортируется) */
 #define NAME_LAST_EDIT_IDX_TEST (PLANT_NAME_MAX_LEN - 2)
@@ -20,6 +23,27 @@
 /* ---------- stubs ---------- */
 static int g_encoder_resets = 0;
 void EncoderResetState(void) { g_encoder_resets++; }
+
+/* ---------- заглушки для зависимостей, появившихся у plant_editor.c ---------- */
+static DateTime_t g_editor_now = {0, 0, 0, 1, 1, 0, 0};
+void DS1302_GetTime(DateTime_t *t) { if (t) *t = g_editor_now; }
+uint8_t DS1302_IsTimeValid(void) { return 1; }
+
+static Plant_t g_editor_plants[8];
+static uint8_t g_editor_count = 0;
+Plant_t *PlantStore_Get(uint8_t index)
+{
+    if (index >= g_editor_count)
+        return NULL;
+    return &g_editor_plants[index];
+}
+uint8_t PlantStore_GetCount(void) { return g_editor_count; }
+bool PlantStore_SavePlant(uint8_t index) { (void)index; return true; }
+
+void Watering_StartNow(uint8_t plantIndex) { (void)plantIndex; }
+void Watering_StartNowAt(uint8_t plantIndex, uint32_t t0) { (void)plantIndex; (void)t0; }
+void Watering_StartAt(uint8_t plantIndex, uint32_t epochSeconds) { (void)plantIndex; (void)epochSeconds; }
+uint32_t Watering_ComputeEpochToday(uint8_t hour, uint8_t min) { (void)hour; (void)min; return 1000UL; }
 
 static int g_lcd_clears = 0;
 void I2C_LCD_Clear(uint8_t i) { (void)i; g_lcd_clears++; }

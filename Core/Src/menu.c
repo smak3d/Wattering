@@ -31,22 +31,8 @@ static uint8_t mainMenuIndex=0;
 static uint8_t listMenuIndex=0;
 static const char* mainMenuItems[] = {"Date settings", "Create plant", "Plant list", "Delete Plant","Exit"};
 static const char* listMenuItems[] = {"Settings editor", "Delete Plant", "Exit" };
-static const uint8_t mainMenuItemsCount =  sizeof(mainMenuItems)/sizeof(mainMenuItems[0]);
+static const uint8_t mainMenuItemsCount = sizeof(mainMenuItems)/sizeof(mainMenuItems[0]);
 static const uint8_t listMenuItemsCount = sizeof(listMenuItems)/sizeof(listMenuItems[0]);
-
-/* --- Состояние инициализации TIMER-полива --- */
-static uint8_t  s_wateringPlantIndex = 0;
-static uint8_t  s_wateringInitOption = 0;   /* 0 = Сейчас, 1 = В... */
-static uint8_t  s_wateringSetHour = 8;
-static uint8_t  s_wateringSetMin = 0;
-/* Зафиксированное время In: отдельно от положения курсора.
- * Установленное время сохраняется при перемещении курсора на Now. */
-static uint8_t  s_wateringInSet = 0;
-static uint32_t s_wateringInEpoch = 0;
-static Plant_t  s_plantBeforeEdit;
-
-static void MenuDrawWateringInit(void);
-static void MenuDrawWateringSetTime(void);
 
 
 void MenuInit(void)
@@ -94,9 +80,6 @@ void MenuUpdate(void)
     	case MENU_PLANT_LIST: 		MenuHandlePlantList(s); break;
     	case MENU_DELETE_PLANT: 	MenuHandleDeletePlant(s); break;
 	case MENU_PLANT_SETTINGS: 	MenuHandlePlantSettings(s); break;
-    case MENU_WATERING_INIT:    MenuHandleWateringInit(s); break;
-    case MENU_WATERING_SET_HOUR: MenuHandleWateringSetHour(s); break;
-    case MENU_WATERING_SET_MIN: MenuHandleWateringSetMin(s); break;
 	case MENU_EXIT: 			MenuHandleClock(s); break;
     }
 
@@ -420,8 +403,7 @@ void MenuHandlePlantSettings(EncoderState_t s)
 		newPlantCreated = 0;
 		Plant_t *p = PlantStore_Get(editedPlantId);
 		if (p)
-			memcpy(&s_plantBeforeEdit, p, sizeof(Plant_t));
-		PlantEditor_Enter(p);
+			PlantEditor_Enter(p);
 		MenuDrawPlantSettings();
 		return;
 	}
@@ -437,7 +419,6 @@ void MenuHandlePlantSettings(EncoderState_t s)
 
 	if (!PlantEditor_IsActive())
 	{
-		memcpy(&s_plantBeforeEdit, p, sizeof(Plant_t));
 		PlantEditor_Enter(p);
 		MenuDrawPlantSettings();
 		return;
@@ -457,21 +438,9 @@ void MenuHandlePlantSettings(EncoderState_t s)
 			PlantEditor_ClearDirty();
 		}
 
-		Plant_t *pAfter = PlantStore_Get(editedPlantId);
-		if (pAfter && Watering_NeedsTimerInit(&s_plantBeforeEdit, pAfter))
-		{
-			s_wateringPlantIndex = editedPlantId;
-			s_wateringInitOption = 0;
-			currentMenu = MENU_WATERING_INIT;
-			I2C_LCD_Clear(I2C_LCD_1);
-			MenuDrawWateringInit();
-		}
-		else
-		{
-			currentMenu = MENU_MAIN;
-			I2C_LCD_Clear(I2C_LCD_1);
-			MenuDrawMainMenu();
-		}
+		currentMenu = MENU_MAIN;
+		I2C_LCD_Clear(I2C_LCD_1);
+		MenuDrawMainMenu();
 	}
 	else
 	{
@@ -579,147 +548,5 @@ void MenuHandleDeletePlant(EncoderState_t s)
 }
 }
 
-/* ===================== Диалог инициализации TIMER-полива ==================== */
 
-static void MenuDrawWateringInit(void)
-{
-    I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
-    I2C_LCD_WriteString(I2C_LCD_1, "Watering?");
-
-    I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
-    if (s_wateringInitOption == 0)
-        I2C_LCD_WriteString(I2C_LCD_1, ">Now  In...");
-    else
-        I2C_LCD_WriteString(I2C_LCD_1, " Now  >In...");
-}
-
-void MenuHandleWateringInit(EncoderState_t s)
-{
-    int delta = (s == CLOCKWISE) ? 1 : (s == COUNTERCLOCKWISE) ? -1 : 0;
-
-    if (delta != 0)
-    {
-        s_wateringInitOption = (s_wateringInitOption + delta + 2) % 2;
-        MenuDrawWateringInit();
-        EncoderResetState();
-        return;
-    }
-
-    if (s == BUTTON_PRESSED)
-    {
-        if (s_wateringInitOption == 0)
-        {
-            /* ПОЛИТЬ СЕЙЧАС */
-            if (s_wateringInSet)
-            {
-                /* Сценарий 1: In задан, курсор возвращён на Now.
-                 * Полив запускается немедленно, T0 = установленное время In. */
-                Watering_StartNowAt(s_wateringPlantIndex, s_wateringInEpoch);
-            }
-            else
-            {
-                /* Сценарий 3: Now без настройки In — T0 = текущее время. */
-                Watering_StartNow(s_wateringPlantIndex);
-            }
-            currentMenu = MENU_MAIN;
-            I2C_LCD_Clear(I2C_LCD_1);
-            MenuDrawMainMenu();
-        }
-        else
-        {
-            /* ПОЛИТЬ В... */
-            if (s_wateringInSet)
-            {
-                /* Сценарий 2: In задан, курсор остался на In.
-                 * Немедленного полива нет, T0 = установленное время In. */
-                Watering_StartAt(s_wateringPlantIndex, s_wateringInEpoch);
-                currentMenu = MENU_MAIN;
-                I2C_LCD_Clear(I2C_LCD_1);
-                MenuDrawMainMenu();
-            }
-            else
-            {
-                /* In ещё не задан — перейти к выбору времени.
-                 * Установленное время не сбрасывается при возврате на Now. */
-                DateTime_t now;
-                DS1302_GetTime(&now);
-                s_wateringSetHour = now.hour;
-                s_wateringSetMin = now.min;
-                currentMenu = MENU_WATERING_SET_HOUR;
-                I2C_LCD_Clear(I2C_LCD_1);
-                MenuDrawWateringSetTime();
-            }
-        }
-        EncoderResetState();
-        return;
-    }
-}
-
-static void MenuDrawWateringSetTime(void)
-{
-    I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
-    I2C_LCD_WriteString(I2C_LCD_1, "Watering time:");
-
-    I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
-    char buf[9];
-    snprintf(buf, sizeof(buf), "%02d:%02d", s_wateringSetHour, s_wateringSetMin);
-    I2C_LCD_WriteString(I2C_LCD_1, buf);
-}
-
-void MenuHandleWateringSetHour(EncoderState_t s)
-{
-    int delta = (s == CLOCKWISE) ? 1 : (s == COUNTERCLOCKWISE) ? -1 : 0;
-
-    if (delta != 0)
-    {
-        int h = (int)s_wateringSetHour + delta;
-        if (h < 0) h = 23;
-        if (h > 23) h = 0;
-        s_wateringSetHour = (uint8_t)h;
-        MenuDrawWateringSetTime();
-        EncoderResetState();
-        return;
-    }
-
-    if (s == BUTTON_PRESSED)
-    {
-        currentMenu = MENU_WATERING_SET_MIN;
-        EncoderResetState();
-        return;
-    }
-}
-
-void MenuHandleWateringSetMin(EncoderState_t s)
-{
-    int delta = (s == CLOCKWISE) ? 1 : (s == COUNTERCLOCKWISE) ? -1 : 0;
-
-    if (delta != 0)
-    {
-        int m = (int)s_wateringSetMin + delta;
-        if (m < 0) m = 59;
-        if (m > 59) m = 0;
-        s_wateringSetMin = (uint8_t)m;
-        MenuDrawWateringSetTime();
-        EncoderResetState();
-        return;
-    }
-
-    if (s == BUTTON_PRESSED)
-    {
-        uint32_t epoch = Watering_ComputeEpochToday(s_wateringSetHour, s_wateringSetMin);
-        if (epoch != 0)
-        {
-            s_wateringInEpoch = epoch;
-            s_wateringInSet = 1;
-        }
-        /* Вернуться на экран Now / In: время In сохранено,
-         * пользователь может оставить курсор на In (сценарий 2)
-         * или переместить на Now (сценарий 1). */
-        currentMenu = MENU_WATERING_INIT;
-        I2C_LCD_Clear(I2C_LCD_1);
-        MenuDrawWateringInit();
-        EncoderResetState();
-        return;
-    }
-}
 
