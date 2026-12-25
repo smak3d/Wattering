@@ -172,6 +172,9 @@ bool FlashReadPlant(uint8_t plantIndex, Plant_t *outLatest)
     if (flash_crc32((uint32_t *)&record, dataLength) != record.crc)
         return false;
 
+    if (record.version != PLANT_DATA_VERSION)
+        return false;
+
     *outLatest = record.data;
     return true;
 }
@@ -189,16 +192,7 @@ bool FlashWritePlant(uint8_t plantIndex, Plant_t *data)
 
     PlantRecord_t record;
     record.magic = PLANT_MAGIC;
-    record.version = 1U;
-
-    PlantRecord_t existing;
-    FLASH_COPY_FROM(&existing, (const void *)pageAddress, sizeof(PlantRecord_t));
-    if (existing.magic == PLANT_MAGIC)
-    {
-        uint32_t dataLength = (sizeof(PlantRecord_t) - sizeof(uint32_t)) / 4U;
-        if (flash_crc32((uint32_t *)&existing, dataLength) == existing.crc)
-            record.version = existing.version + 1U;
-    }
+    record.version = PLANT_DATA_VERSION;
 
     memcpy(&record.data, data, sizeof(Plant_t));
     uint32_t dataLength = (sizeof(PlantRecord_t) - sizeof(uint32_t)) / 4U;

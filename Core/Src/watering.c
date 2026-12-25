@@ -124,7 +124,7 @@ static bool RTC_IsValid(const DateTime_t *dt)
 static uint32_t ComputeCurrentBoundary(const Plant_t *p, uint32_t currentSeconds)
 {
     uint32_t intervalSeconds = (uint32_t)p->wateringFrequency * 3600UL;
-    uint32_t t0 = p->wateringLastTime;
+    uint32_t t0 = p->wateringStartTime;
 
     if (currentSeconds < t0)
         return t0;
@@ -135,12 +135,12 @@ static uint32_t ComputeCurrentBoundary(const Plant_t *p, uint32_t currentSeconds
 
 /* Вычисляет ближайшую БУДУЩУЮ границу после перезапуска:
  * nextBoundary = T0 + (floor((Tnow - T0) / I) + 1) * I
- * Если Tnow < T0 — 다음 граница — сам T0.
+ * Если Tnow < T0 — следущая граница — сам T0.
  * Пропущенные границы во время отключения питания не восстанавливаются. */
 static uint32_t ComputeNextFutureBoundary(const Plant_t *p, uint32_t currentSeconds)
 {
     uint32_t intervalSeconds = (uint32_t)p->wateringFrequency * 3600UL;
-    uint32_t t0 = p->wateringLastTime;
+    uint32_t t0 = p->wateringStartTime;
 
     if (currentSeconds < t0)
         return t0;
@@ -256,11 +256,13 @@ void Watering_Update(void)
                 continue;
             if (p->wateringFrequency == 0)
                 continue;
+            if (p->wateringDuration == 0)
+                continue;
             if (!p->wateringTimerInitialized)
                 continue;
 
             uint32_t intervalSeconds = (uint32_t)p->wateringFrequency * 3600UL;
-            uint32_t t0 = p->wateringLastTime;
+            uint32_t t0 = p->wateringStartTime;
 
             if (currentSeconds < t0)
                 continue;
@@ -270,6 +272,10 @@ void Watering_Update(void)
             /* Граница должна быть не раньше следующей запланированной,
              * иначе этот срок уже был обработан (или пропущен после рестарта). */
             if (boundary < ctx.nextWateringTime)
+                continue;
+
+            /* Длина ноль — полив заблокирован, даже на один такт. */
+            if (p->wateringDuration == 0)
                 continue;
 
             /* Время пришло — запускаем полив */
@@ -353,23 +359,56 @@ void Watering_StartNow(uint8_t plantIndex)
     if (!p)
         return;
 
+    if (p->wateringDuration == 0)
+        return;
+
     DateTime_t now;
     DS1302_GetTime(&now);
 
     if (!RTC_IsValid(&now))
         return;
 
-    uint32_t currentSeconds = DateTimeToEpochSeconds(&now);
-
     /* T0 = текущее время (фактический момент первого полива) */
-    p->wateringLastTime = currentSeconds;
+    Watering_StartNowAt(plantIndex, DateTimeToEpochSeconds(&now));
+}
+
+/* Запустить полив немедленно, используя t0 как точку отсчёта T0.
+ * Фактический момент включения насоса не смещает T0: расписание ведётся
+ * строго от переданного t0. Насос включается сразу. */
+void Watering_StartNowAt(uint8_t plantIndex, uint32_t t0)
+{
+    /* Не перезаписывать активную операцию полива */
+    if (ctx.state == WATERING_STATE_WATERING)
+        return;
+
+    Plant_t *p = PlantStore_Get(plantIndex);
+    if (!p)
+        return;
+
+    if (p->wateringFrequency == 0 || p->wateringDuration == 0)
+        return;
+
+    /* T0 — заданная точка отсчёта (не текущее время, если передано иное). */
+    p->wateringStartTime = t0;
     p->wateringTimerInitialized = 1;
+
+    DateTime_t now;
+    DS1302_GetTime(&now);
+
+    if (RTC_IsValid(&now))
+    {
+        uint32_t currentSeconds = DateTimeToEpochSeconds(&now);
+        /* Следующая граница после текущего момента относительно T0. */
+        ctx.nextWateringTime = ComputeNextFutureBoundary(p, currentSeconds);
+    }
+    else
+    {
+        ctx.nextWateringTime = t0;
+    }
 
     ctx.wateringPlantIndex = plantIndex;
     ctx.wateringStartTick = HAL_GetTick();
     ctx.wateringDurationMs = (uint32_t)p->wateringDuration * 1000UL;
-    /* Следующая граница после текущего запуска */
-    ctx.nextWateringTime = currentSeconds + (uint32_t)p->wateringFrequency * 3600UL;
     ctx.isInitialized = true;
 
     Valve_Set(true);
@@ -395,7 +434,7 @@ void Watering_StartAt(uint8_t plantIndex, uint32_t epochSeconds)
         return;
 
     /* T0 — это выбранное пользователем время первого полива. */
-    p->wateringLastTime = epochSeconds;
+    p->wateringStartTime = epochSeconds;
     p->wateringTimerInitialized = 1;
 
     /* Определяем ближайшую будущую границу относительно текущего времени RTC.

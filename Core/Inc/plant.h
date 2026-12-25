@@ -51,8 +51,8 @@ typedef struct __attribute__((aligned(4)))
     uint16_t        targetMoisture;
 
     /* ---- 8-bit section ---- */
-    uint8_t         wateringDuration;
-    uint8_t         wateringFrequency;
+    uint16_t        wateringDuration;   /* длительность полива, секунды */
+    uint8_t         wateringFrequency;  /* интервал полива, часы        */
 
     uint8_t         lightStart;
     uint8_t         lightEnd;
@@ -70,7 +70,7 @@ typedef struct __attribute__((aligned(4)))
     uint8_t         sterilizationFrequency;
 
     /* ---- TIMER-полив: постоянное состояние (сохраняется во Flash) ---- */
-    uint32_t        wateringLastTime;      /* timestamp начала последнего полива, сек с 2000 */
+    uint32_t        wateringStartTime;     /* точка отсчёта TIMER-расписания (T0), сек с 2000 */
     uint8_t         wateringTimerInitialized; /* признак инициализации TIMER-цикла */
 
     char           name[16];

@@ -16,6 +16,8 @@
 #define PLANT_MAGIC 0X504C4E54UL // "PLNT"
 #define LOG_MAGIC 0X41444452UL // "ADDR"
 
+#define PLANT_DATA_VERSION 2U  /* версия макета Plant_t во Flash */
+
 #define STRUCT_COUNT 10UL
 
 #define PLANT_RECORD_SIZE sizeof(PlantRecord_t)

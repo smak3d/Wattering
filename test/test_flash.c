@@ -204,19 +204,21 @@ static void test_write_read_plant(void)
     CHECK_TRUE(rec.version >= 1U, "версия >= 1");
 }
 
-static void test_write_increments_version(void)
+static void test_write_sets_layout_version(void)
 {
-    printf("--- version increment ---\n");
+    printf("--- layout version ---\n");
     flash_reset();
     PlantRecord_t rec;
     Plant_t src = make_plant("A");
     FlashWritePlant(0, &src);
     read_raw_plant(0, &rec);
-    uint32_t v1 = rec.version;
+    CHECK_EQ(PLANT_DATA_VERSION, rec.version, "версия макета Plant_t");
+
+    /* повторная запись сохраняет ту же версию макета */
     src = make_plant("B");
     FlashWritePlant(0, &src);
     read_raw_plant(0, &rec);
-    CHECK_EQ(v1 + 1U, rec.version, "версия инкрементируется");
+    CHECK_EQ(PLANT_DATA_VERSION, rec.version, "версия макета при перезаписи");
 }
 
 static void test_delete_plant(void)
@@ -340,7 +342,7 @@ int main(void)
     setvbuf(stdout, NULL, _IONBF, 0);
     test_read_erased_page();
     test_write_read_plant();
-    test_write_increments_version();
+    test_write_sets_layout_version();
     test_delete_plant();
     test_invalid_index();
     test_null_pointers();

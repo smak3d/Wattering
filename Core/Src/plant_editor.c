@@ -11,6 +11,7 @@ typedef enum {
 	TYPE_NONE,
 	TYPE_BOOL,
 	TYPE_UINT8,
+	TYPE_UINT16,
 	TYPE_FLOAT,
 	TYPE_STRING
 } ItemType;
@@ -67,6 +68,8 @@ typedef struct{
 	{id, txt, vis, TYPE_BOOL, (size_t)(flag), 0, 0, 0}
 #define ITEM_U8(id, txt, vis, field, min, max, step) \
 	{id, txt, vis, TYPE_UINT8, offsetof(Plant_t, field), min, max, step}
+#define ITEM_U16(id, txt, vis, field, min, max, step) \
+	{id, txt, vis, TYPE_UINT16, offsetof(Plant_t, field), min, max, step}
 #define ITEM_FLOAT(id, txt, vis, field, min, max, step) \
 	{id, txt, vis, TYPE_FLOAT, offsetof(Plant_t, field), min, max, step}
 
@@ -81,7 +84,7 @@ static const PlantMenuItem plantMenu[] = {
     ITEM_BOOL(PLANT_SETTINGS_WATERING_MODE, "Watering Mode:", PlantIsVisible, (PlantFlags_t)0),
 
     // Числа - указываем лимиты прямо здесь
-    ITEM_U8(PLANT_SETTINGS_WATERING_DURATION, "Duration:", PlantIsVisible, wateringDuration, 0, 255, 1),
+    ITEM_U16(PLANT_SETTINGS_WATERING_DURATION, "Duration:", PlantIsVisible, wateringDuration, 0, 65535, 10),
     ITEM_U8(PLANT_SETTINGS_WATERING_FREQUENCY, "Freq:", IsTimerMode, wateringFrequency, 0, 255, 1),
 
     // Float
@@ -139,6 +142,13 @@ static void changeValue(const PlantMenuItem *item, Plant_t *p, int delta)
 		if (val < (int)item->minVal) val = (int)item->minVal;
 		if (val > (int)item->maxVal) val = (int)item->maxVal;
 		*(uint8_t*)ptr = (uint8_t)val;
+	}
+	else if(item->type == TYPE_UINT16)
+	{
+		int val = *(uint16_t*)ptr +(delta *(int)item->step);
+		if (val < (int)item->minVal) val = (int)item->minVal;
+		if (val > (int)item->maxVal) val = (int)item->maxVal;
+		*(uint16_t*)ptr = (uint16_t)val;
 	}
 	else if(item->type == TYPE_FLOAT)
 	{
@@ -306,10 +316,17 @@ const char *PlantEditor_GetValue(void)
     case TYPE_UINT8:
     {
         uint8_t val = *(uint8_t*)ptr;
+        if (item->id == PLANT_SETTINGS_WATERING_FREQUENCY)
+            snprintf(valueBuf, VALUE_BUF_SIZE, "%u h", (unsigned)val);
+        else
+            snprintf(valueBuf, VALUE_BUF_SIZE, "%u", (unsigned)val);
+        return valueBuf;
+    }
+    case TYPE_UINT16:
+    {
+        uint16_t val = *(uint16_t*)ptr;
         if (item->id == PLANT_SETTINGS_WATERING_DURATION)
             snprintf(valueBuf, VALUE_BUF_SIZE, "%u sec", (unsigned)val);
-        else if (item->id == PLANT_SETTINGS_WATERING_FREQUENCY)
-            snprintf(valueBuf, VALUE_BUF_SIZE, "%u h", (unsigned)val);
         else
             snprintf(valueBuf, VALUE_BUF_SIZE, "%u", (unsigned)val);
         return valueBuf;
@@ -438,6 +455,7 @@ PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t l
             plantDirty = 1;
             return PLANT_EDITOR_ACTIVE;
         case TYPE_UINT8:
+        case TYPE_UINT16:
         case TYPE_FLOAT:
             inValueEdit = true;
             return PLANT_EDITOR_ACTIVE;

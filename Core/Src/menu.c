@@ -39,6 +39,10 @@ static uint8_t  s_wateringPlantIndex = 0;
 static uint8_t  s_wateringInitOption = 0;   /* 0 = Сейчас, 1 = В... */
 static uint8_t  s_wateringSetHour = 8;
 static uint8_t  s_wateringSetMin = 0;
+/* Зафиксированное время In: отдельно от положения курсора.
+ * Установленное время сохраняется при перемещении курсора на Now. */
+static uint8_t  s_wateringInSet = 0;
+static uint32_t s_wateringInEpoch = 0;
 static Plant_t  s_plantBeforeEdit;
 
 static void MenuDrawWateringInit(void);
@@ -606,24 +610,45 @@ void MenuHandleWateringInit(EncoderState_t s)
         if (s_wateringInitOption == 0)
         {
             /* ПОЛИТЬ СЕЙЧАС */
-            Watering_StartNow(s_wateringPlantIndex);
+            if (s_wateringInSet)
+            {
+                /* Сценарий 1: In задан, курсор возвращён на Now.
+                 * Полив запускается немедленно, T0 = установленное время In. */
+                Watering_StartNowAt(s_wateringPlantIndex, s_wateringInEpoch);
+            }
+            else
+            {
+                /* Сценарий 3: Now без настройки In — T0 = текущее время. */
+                Watering_StartNow(s_wateringPlantIndex);
+            }
+            currentMenu = MENU_MAIN;
+            I2C_LCD_Clear(I2C_LCD_1);
+            MenuDrawMainMenu();
         }
         else
         {
-            /* ПОЛИТЬ В... — перейти к выбору времени */
-            DateTime_t now;
-            DS1302_GetTime(&now);
-            s_wateringSetHour = now.hour;
-            s_wateringSetMin = now.min;
-            currentMenu = MENU_WATERING_SET_HOUR;
-            I2C_LCD_Clear(I2C_LCD_1);
-            MenuDrawWateringSetTime();
-        }
-        currentMenu = (s_wateringInitOption == 0) ? MENU_MAIN : currentMenu;
-        if (s_wateringInitOption == 0)
-        {
-            I2C_LCD_Clear(I2C_LCD_1);
-            MenuDrawMainMenu();
+            /* ПОЛИТЬ В... */
+            if (s_wateringInSet)
+            {
+                /* Сценарий 2: In задан, курсор остался на In.
+                 * Немедленного полива нет, T0 = установленное время In. */
+                Watering_StartAt(s_wateringPlantIndex, s_wateringInEpoch);
+                currentMenu = MENU_MAIN;
+                I2C_LCD_Clear(I2C_LCD_1);
+                MenuDrawMainMenu();
+            }
+            else
+            {
+                /* In ещё не задан — перейти к выбору времени.
+                 * Установленное время не сбрасывается при возврате на Now. */
+                DateTime_t now;
+                DS1302_GetTime(&now);
+                s_wateringSetHour = now.hour;
+                s_wateringSetMin = now.min;
+                currentMenu = MENU_WATERING_SET_HOUR;
+                I2C_LCD_Clear(I2C_LCD_1);
+                MenuDrawWateringSetTime();
+            }
         }
         EncoderResetState();
         return;
@@ -684,11 +709,15 @@ void MenuHandleWateringSetMin(EncoderState_t s)
         uint32_t epoch = Watering_ComputeEpochToday(s_wateringSetHour, s_wateringSetMin);
         if (epoch != 0)
         {
-            Watering_StartAt(s_wateringPlantIndex, epoch);
+            s_wateringInEpoch = epoch;
+            s_wateringInSet = 1;
         }
-        currentMenu = MENU_MAIN;
+        /* Вернуться на экран Now / In: время In сохранено,
+         * пользователь может оставить курсор на In (сценарий 2)
+         * или переместить на Now (сценарий 1). */
+        currentMenu = MENU_WATERING_INIT;
         I2C_LCD_Clear(I2C_LCD_1);
-        MenuDrawMainMenu();
+        MenuDrawWateringInit();
         EncoderResetState();
         return;
     }
