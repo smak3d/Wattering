@@ -392,6 +392,25 @@ void MenuDrawPlantSettings(void)
         buf[16] = '\0';
         I2C_LCD_WriteString(I2C_LCD_1, buf);
     }
+
+    /* Индикация редактируемого сегмента времени Watering? (час / минута):
+     * мигающий блок курсора над HH или MM в строке "Now In HH:MM".
+     * Колонки HH=9, MM=12 не зависят от выбранного варианта Now/In. */
+    {
+        int8_t seg = PlantEditor_WateringTimeSegment();
+        if (seg >= 0)
+        {
+            uint8_t col = (seg == 0) ? 9u : 12u;
+            I2C_LCD_SetCursor(I2C_LCD_1, col, 1);
+            I2C_LCD_Cursor(I2C_LCD_1);
+            I2C_LCD_Blink(I2C_LCD_1);
+        }
+        else
+        {
+            I2C_LCD_NoCursor(I2C_LCD_1);
+            I2C_LCD_NoBlink(I2C_LCD_1);
+        }
+    }
 }
 
 void MenuHandlePlantSettings(EncoderState_t s)

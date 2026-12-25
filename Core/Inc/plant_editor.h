@@ -16,6 +16,7 @@ PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t l
 const char *PlantEditor_GetLabel(void);
 const char *PlantEditor_GetValue(void);
 bool PlantEditor_IsValueEditing(void);
+int8_t PlantEditor_WateringTimeSegment(void);
 bool PlantEditor_IsDirty(void);
 void PlantEditor_ClearDirty(void);
 

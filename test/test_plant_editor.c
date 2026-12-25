@@ -40,10 +40,17 @@ Plant_t *PlantStore_Get(uint8_t index)
 uint8_t PlantStore_GetCount(void) { return g_editor_count; }
 bool PlantStore_SavePlant(uint8_t index) { (void)index; return true; }
 
-void Watering_StartNow(uint8_t plantIndex) { (void)plantIndex; }
-void Watering_StartNowAt(uint8_t plantIndex, uint32_t t0) { (void)plantIndex; (void)t0; }
-void Watering_StartAt(uint8_t plantIndex, uint32_t epochSeconds) { (void)plantIndex; (void)epochSeconds; }
-uint32_t Watering_ComputeEpochToday(uint8_t hour, uint8_t min) { (void)hour; (void)min; return 1000UL; }
+static int g_water_start_now = 0;
+static int g_water_start_now_at = 0;
+static int g_water_start_at = 0;
+static int g_water_compute_epoch = 0;
+static uint8_t g_water_last_index = 0;
+static uint32_t g_water_last_t0 = 0;
+
+void Watering_StartNow(uint8_t plantIndex) { g_water_start_now++; g_water_last_index = plantIndex; }
+void Watering_StartNowAt(uint8_t plantIndex, uint32_t t0) { g_water_start_now_at++; g_water_last_index = plantIndex; g_water_last_t0 = t0; }
+void Watering_StartAt(uint8_t plantIndex, uint32_t epochSeconds) { g_water_start_at++; g_water_last_index = plantIndex; g_water_last_t0 = epochSeconds; }
+uint32_t Watering_ComputeEpochToday(uint8_t hour, uint8_t min) { g_water_compute_epoch++; return (uint32_t)hour * 60UL + (uint32_t)min; }
 
 static int g_lcd_clears = 0;
 void I2C_LCD_Clear(uint8_t i) { (void)i; g_lcd_clears++; }
