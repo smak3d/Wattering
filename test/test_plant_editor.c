@@ -40,6 +40,24 @@ Plant_t *PlantStore_Get(uint8_t index)
 uint8_t PlantStore_GetCount(void) { return g_editor_count; }
 bool PlantStore_SavePlant(uint8_t index) { (void)index; return !g_save_plant_fail; }
 
+PlantStoreResult_t PlantStore_Add(const Plant_t *plant)
+{
+    if (!plant) return PLANT_STORE_ERR_NULL;
+    if (g_editor_count >= 8) return PLANT_STORE_ERR_FULL;
+    g_editor_plants[g_editor_count] = *plant;
+    g_editor_count++;
+    return PLANT_STORE_OK;
+}
+
+PlantStoreResult_t PlantStore_Delete(uint8_t index)
+{
+    if (index >= g_editor_count) return PLANT_STORE_ERR_INVALID_INDEX;
+    for (uint8_t i = index; i + 1 < g_editor_count; i++)
+        g_editor_plants[i] = g_editor_plants[i + 1];
+    g_editor_count--;
+    return PLANT_STORE_OK;
+}
+
 static int g_water_start_now = 0;
 static int g_water_start_now_at = 0;
 static int g_water_start_at = 0;
@@ -138,7 +156,7 @@ static Plant_t *enter_editor(Plant_t *src)
         g_editor_plants[g_editor_count] = *src;
         g_editor_count++;
     }
-    PlantEditor_Enter(PlantStore_Get((uint8_t)(g_editor_count - 1)));
+    PlantEditor_Enter(PlantStore_Get((uint8_t)(g_editor_count - 1)), false);
     return PlantStore_Get((uint8_t)(g_editor_count - 1));
 }
 
@@ -175,6 +193,13 @@ static void nav_to(int arrIdx)
     if (target < 0) target = 0;
     /* текущий visibleIdx unknown; просто прокручиваем вперёд target шагов */
     for (int i = 0; i < target; i++)
+        PlantEditor_Handle(1, 0, 0);
+}
+
+/* прокрутить вперёд на `steps` видимых пунктов (visibleIdx с 0 после Enter) */
+static void vis_forward(int steps)
+{
+    for (int i = 0; i < steps; i++)
         PlantEditor_Handle(1, 0, 0);
 }
 
@@ -258,7 +283,7 @@ static void test_discard_reenter(void)
     CHECK_EQ(100, store->wateringDuration, "store не изменился");
 
     /* Discard = выход без Commit. Повторный вход — загрузка из исходного Store. */
-    PlantEditor_Enter(store);
+    PlantEditor_Enter(store, false);
     nav_to(3);
     CHECK_STREQ("100 sec", PlantEditor_GetValue(), "после Discard текущее значение исходное");
     CHECK_EQ(0, PlantEditor_IsDirty(), "после повторного входа не грязно");
@@ -336,7 +361,7 @@ static void test_watering_in_reenter_shows_workcopy(void)
     CHECK_EQ(13 * 3600 + 40 * 60, (int)store->wateringStartTime, "In: store T0 после Commit");
 
     /* Повторный вход — время берется из сохранённого состояния. */
-    PlantEditor_Enter(store);
+    PlantEditor_Enter(store, false);
     nav_to(5);
     PlantEditor_Handle(0, 1, 0);
     CHECK_STREQ(">Now  In 13:40", PlantEditor_GetValue(), "повторный вход показывает сохранённое время");
@@ -554,7 +579,7 @@ static void test_now_not_inherited_next_session(void)
     CHECK_TRUE(!PlantEditor_IsActive(), "редактор закрыт");
 
     /* новый вход в ту же настройку */
-    PlantEditor_Enter(store);
+    PlantEditor_Enter(store, false);
     CHECK_TRUE(!PlantEditor_HasPendingAction(), "новая сессия не наследует Now");
 
     /* правка другого параметра: Duration 100 → 110 */
@@ -606,6 +631,151 @@ static void test_in_reopen_now_not_spontaneous(void)
     CHECK_TRUE(canary_ok(p), "canary цел");
 }
 
+/* 1. Новое растение → Discard: запись удалена из PlantStore. */
+static void test_new_plant_discard_removed(void)
+{
+    printf("--- new plant: Discard удаляет запись из Store ---\n");
+    reset_state();
+
+    Plant_t *np = new_plant("New");
+    np->wateringMode = WATERING_MODE_TIMER;
+    CHECK_EQ(PLANT_STORE_OK, PlantStore_Add(np), "добавление нового растения в Store");
+    CHECK_EQ(1, PlantStore_GetCount(), "в Store 1 растение");
+
+    Plant_t *store = PlantStore_Get(0);
+    PlantEditor_Enter(store, true);
+    CHECK_TRUE(PlantEditor_IsActive(), "редактор активен");
+
+    PlantEditor_Discard();
+    CHECK_TRUE(!PlantEditor_IsActive(), "редактор закрыт");
+    CHECK_EQ(0, PlantStore_GetCount(), "после Discard запись удалена из Store");
+}
+
+/* 2. Новое растение → Save: запись остаётся в PlantStore. */
+static void test_new_plant_save_remains(void)
+{
+    printf("--- new plant: Save оставляет запись в Store ---\n");
+    reset_state();
+
+    Plant_t *np = new_plant("New2");
+    np->wateringMode = WATERING_MODE_TIMER;
+    np->wateringDuration = 10;
+    CHECK_EQ(PLANT_STORE_OK, PlantStore_Add(np), "добавление нового растения в Store");
+
+    Plant_t *store = PlantStore_Get(0);
+    PlantEditor_Enter(store, true);
+
+    vis_forward(3); /* Duration */
+    PlantEditor_Handle(0, 1, 0);
+    PlantEditor_Handle(1, 0, 0); /* +10 -> 20 */
+    PlantEditor_Handle(0, 1, 0); /* подтвердить */
+    CHECK_STREQ("20 sec", PlantEditor_GetValue(), "Duration в рабочей копии");
+
+    CHECK_TRUE(PlantEditor_Commit(), "Commit успешен");
+    CHECK_EQ(1, PlantStore_GetCount(), "запись осталась в Store после Save");
+    CHECK_EQ(20, store->wateringDuration, "Duration сохранён в store");
+    CHECK_TRUE(!PlantEditor_HasPendingAction(), "после Save нет отложенных действий");
+}
+
+/* 3. Редактирование существующего → Discard: исходная запись не удалена и не изменена. */
+static void test_existing_plant_discard_keeps(void)
+{
+    printf("--- existing plant: Discard не удаляет и не меняет запись ---\n");
+    reset_state();
+
+    Plant_t *p = new_plant("Exist");
+    p->wateringDuration = 100;
+    Plant_t *store = enter_editor(p); /* существующее: isNew = false */
+    CHECK_EQ(1, PlantStore_GetCount(), "в Store 1 растение");
+
+    vis_forward(3); /* Duration */
+    PlantEditor_Handle(0, 1, 0);
+    PlantEditor_Handle(1, 0, 0);
+    PlantEditor_Handle(0, 1, 0);
+    CHECK_TRUE(PlantEditor_IsDirty(), "грязно после правки");
+    CHECK_EQ(100, store->wateringDuration, "store не изменился до Discard");
+
+    PlantEditor_Discard();
+    CHECK_TRUE(!PlantEditor_IsActive(), "редактор закрыт");
+    CHECK_EQ(1, PlantStore_GetCount(), "запись осталась в Store");
+    CHECK_EQ(100, store->wateringDuration, "store не изменён после Discard");
+}
+
+/* 4. Timer → Moisture: список пунктов соответствует workPlant. */
+static void test_timer_to_moisture_visibility(void)
+{
+    printf("--- Timer -> Moisture: пункты по workPlant ---\n");
+    reset_state();
+
+    Plant_t *p = new_plant("Tm");
+    p->flags = PLANT_FLAG_IS_ACTIVE;
+    p->wateringMode = WATERING_MODE_TIMER;
+    p->wateringDuration = 10;
+    p->wateringFrequency = 2;
+    Plant_t *store = enter_editor(p); /* visibleIdx = 0, TIMER, count = 7 */
+
+    vis_forward(4); /* индекс 4 */
+    CHECK_STREQ("Freq:", PlantEditor_GetLabel(), "TIMER: индекс 4 = Freq:");
+
+    /* перейти к Watering Mode (индекс 2) с учётом wrapping (count=7): 4->2 = 5 шагов */
+    vis_forward(5);
+    CHECK_STREQ("Watering Mode:", PlantEditor_GetLabel(), "на Watering Mode:");
+    PlantEditor_Handle(0, 1, 0); /* переключить режим Timer -> Moisture */
+    CHECK_STREQ("Moisture", PlantEditor_GetValue(), "режим рабочей копии = Moisture");
+
+    /* в MOISTURE: индекс 4 = Back (Freq: и Watering? скрыты) */
+    vis_forward(2); /* 2->3(Duration)->4(Back) */
+    CHECK_STREQ("Back", PlantEditor_GetLabel(), "MOISTURE: индекс 4 = Back (Freq: убран)");
+}
+
+/* 5. Moisture → Timer: пункты восстанавливаются. */
+static void test_moisture_to_timer_visibility(void)
+{
+    printf("--- Moisture -> Timer: восстановление пунктов ---\n");
+    reset_state();
+
+    Plant_t *p = new_plant("Ms");
+    p->flags = PLANT_FLAG_IS_ACTIVE;
+    p->wateringMode = WATERING_MODE_MOISTURE;
+    p->wateringDuration = 10;
+    p->wateringFrequency = 2;
+    Plant_t *store = enter_editor(p); /* visibleIdx = 0, MOISTURE, count = 5 */
+
+    vis_forward(4); /* индекс 4 */
+    CHECK_STREQ("Back", PlantEditor_GetLabel(), "MOISTURE: индекс 4 = Back (Freq: скрыт)");
+
+    /* перейти к Watering Mode (индекс 2) с учётом wrapping (count=5): 4->2 = 3 шага */
+    vis_forward(3);
+    CHECK_STREQ("Watering Mode:", PlantEditor_GetLabel(), "на Watering Mode:");
+    PlantEditor_Handle(0, 1, 0); /* переключить режим Moisture -> Timer */
+    CHECK_STREQ("Timer", PlantEditor_GetValue(), "режим рабочей копии = Timer");
+
+    /* в TIMER: индекс 4 = Freq: */
+    vis_forward(2); /* 2->3(Duration)->4(Freq) */
+    CHECK_STREQ("Freq:", PlantEditor_GetLabel(), "TIMER: индекс 4 = Freq: (восстановлен)");
+}
+
+/* 6. Значения рабочей копии отображаются до сохранения. */
+static void test_workcopy_values_before_save(void)
+{
+    printf("--- значения рабочей копии до сохранения ---\n");
+    reset_state();
+
+    Plant_t *p = new_plant("Dur");
+    p->wateringDuration = 100;
+    Plant_t *store = enter_editor(p);
+
+    vis_forward(3); /* Duration */
+    PlantEditor_Handle(0, 1, 0);
+    PlantEditor_Handle(1, 0, 0); /* +10 -> 110 */
+    CHECK_STREQ("110 sec", PlantEditor_GetValue(), "Duration рабочей копии отображается до Commit");
+    CHECK_EQ(100, store->wateringDuration, "store не изменился до Commit");
+
+    CHECK_TRUE(PlantEditor_Commit(), "Commit успешен");
+    CHECK_STREQ("110 sec", PlantEditor_GetValue(), "Duration после Commit");
+    CHECK_EQ(110, store->wateringDuration, "store сохранён");
+}
+
 int main(void)
 {
     printf("Running PlantEditor tests (working-copy model)...\n\n");
@@ -622,6 +792,12 @@ int main(void)
     test_now_save_error_keeps_intention();
     test_now_not_inherited_next_session();
     test_in_reopen_now_not_spontaneous();
+    test_new_plant_discard_removed();
+    test_new_plant_save_remains();
+    test_existing_plant_discard_keeps();
+    test_timer_to_moisture_visibility();
+    test_moisture_to_timer_visibility();
+    test_workcopy_values_before_save();
 
     printf("\n%d tests, %d failed\n", g_run, g_failed);
     return g_failed ? 1 : 0;

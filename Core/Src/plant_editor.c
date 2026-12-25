@@ -89,7 +89,7 @@ static const PlantMenuItem plantMenu[] = {
     ITEM_BOOL(PLANT_SETTINGS_WATERING_MODE, "Watering Mode:", PlantIsVisible, (PlantFlags_t)0),
 
     // Числа - указываем лимиты прямо здесь
-    ITEM_U16(PLANT_SETTINGS_WATERING_DURATION, "Duration:", PlantIsVisible, wateringDuration, 0, 65535, 10),
+    ITEM_U16(PLANT_SETTINGS_WATERING_DURATION, "Duration:", PlantIsVisible, wateringDuration, 0, 600, 10),
     ITEM_U8(PLANT_SETTINGS_WATERING_FREQUENCY, "Freq:", IsTimerMode, wateringFrequency, 0, 255, 1),
     {PLANT_SETTINGS_WATERING, "Watering?", IsTimerMode, TYPE_WATERING, 0, 0, 0, 0},
 
@@ -97,7 +97,7 @@ static const PlantMenuItem plantMenu[] = {
     ITEM_FLOAT(PLANT_SETTINGS_TARGET_PH, "Target pH:", PlantIsPHControl, targetPH, 4.0, 9.0, 0.1),
 
     // Кнопка выхода (без данных)
-    {PLANT_SETTINGS_BACK, "Back", PlantIsVisible, TYPE_NONE, 0, 0, 0, 0}
+    {PLANT_SETTINGS_BACK, "Exit", PlantIsVisible, TYPE_NONE, 0, 0, 0, 0}
 };
 
 static const uint8_t plantMenuSize = sizeof(plantMenu)/sizeof(plantMenu[0]);
@@ -175,6 +175,7 @@ typedef enum {
 
 static bool active = false;
 static Plant_t *editPlant = 0;   /* исходный экземпляр в PlantStore (цель сохранения) */
+static bool isNewPlant = false;  /* признак только что созданного (добавленного в Store) растения */
 static Plant_t workPlant;        /* рабочая копия, все правки идут только в неё */
 static Plant_t origPlant;        /* снимок состояния на входе: dirty-сенсор и источник revert */
 static EditState state = EDIT_STATE_NAVIGATE;
@@ -288,7 +289,7 @@ static PlantEditorResult wt_handle(int delta, uint8_t buttonPressed, uint8_t lon
 		 * Можно пройти мимо Watering? и дойти до Back. */
 		if (delta != 0)
 		{
-			int visCount = getVisibleCount(editPlant);
+			int visCount = getVisibleCount(&workPlant);
 			visibleIdx = (uint8_t)((visibleIdx + delta + visCount) % visCount);
 			EncoderResetState();
 			return PLANT_EDITOR_ACTIVE;
@@ -330,8 +331,7 @@ static PlantEditorResult wt_handle(int delta, uint8_t buttonPressed, uint8_t lon
 		{
 			if (s_wtOption == 1)
 			{
-				/* In исключает Now: выбор In отменяет ранее
-				 * отложенный немедленный полив. */
+				// In исключает Now: пока так.
 				s_wtNowPending = false;
 				wt_init_time_from_work_or_rtc();
 				s_wtState = WT_EDIT_HOUR;
@@ -418,13 +418,14 @@ static void PlantEditor_EditChar(int delta)
 
 /* ---------- Public API ---------- */
 
-void PlantEditor_Enter(Plant_t *plant)
+void PlantEditor_Enter(Plant_t *plant, bool isNew)
 {
     // Защита от нулевого указателя: Draw/EditChar разыменовывают editPlant
     if (!plant)
         return;
 
     editPlant = plant;
+    isNewPlant = isNew;
     /* Рабочая копия — независимая копия исходного состояния. */
     memcpy(&workPlant, plant, sizeof(workPlant));
     memcpy(&origPlant, &workPlant, sizeof(origPlant));
@@ -471,7 +472,7 @@ const char *PlantEditor_GetLabel(void)
     if (!editPlant)
         return "";
 
-    int arrIdx = getVisibleIndex(editPlant, (int)visibleIdx);
+    int arrIdx = getVisibleIndex(&workPlant, (int)visibleIdx);
     if (arrIdx < 0)
         return "";
 
@@ -487,7 +488,7 @@ const char *PlantEditor_GetValue(void)
     if (!editPlant)
         return "--";
 
-    int arrIdx = getVisibleIndex(editPlant, (int)visibleIdx);
+    int arrIdx = getVisibleIndex(&workPlant, (int)visibleIdx);
     if (arrIdx < 0)
         return "--";
 
@@ -621,6 +622,10 @@ bool PlantEditor_Commit(void)
 	/* Снимок исходного состояния обновляется: изменения закоммичены. */
 	memcpy(&origPlant, &workPlant, sizeof(origPlant));
 
+	/* После успешного коммита запись больше не считается "новой" —
+	 * повторный Discard не должен удалять её из Store. */
+	isNewPlant = false;
+
 	return true;
 }
 
@@ -631,9 +636,20 @@ void PlantEditor_Discard(void)
 	s_wtInSet = false;
 	s_wtState = WT_IDLE;
 
+	/* Растение, только что добавленное в Store при создании, удаляется из Store.
+	 * Существующая запись при Discard не трогается. Индексы остальных записей
+	 * сдвигаются стандартным PlantStore_Delete — без нарушения других записей. */
+	if (isNewPlant && editPlant != 0)
+	{
+		int idx = plant_index_of(editPlant);
+		if (idx >= 0)
+			PlantStore_Delete((uint8_t)idx);
+	}
+
 	/* Закрыть редактор, не сохраняя рабочую копию в PlantStore. */
 	active = false;
 	editPlant = 0;
+	isNewPlant = false;
 	EncoderResetState();
 }
 
@@ -686,7 +702,7 @@ PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t l
     }
 
     /* --- Parameter navigation / value editing --- */
-    int arrIdx = getVisibleIndex(editPlant, (int)visibleIdx);
+    int arrIdx = getVisibleIndex(&workPlant, (int)visibleIdx);
     const PlantMenuItem *item = &plantMenu[arrIdx];
 
     /* Watering? обрабатывает свой ввод (включая долгое нажатие) самостоятельно. */
@@ -715,7 +731,7 @@ PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t l
         }
         else
         {
-            int visCount = getVisibleCount(editPlant);
+            int visCount = getVisibleCount(&workPlant);
             visibleIdx = (uint8_t)((visibleIdx + delta + visCount) % visCount);
         }
         EncoderResetState();

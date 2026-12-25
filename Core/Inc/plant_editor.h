@@ -10,7 +10,9 @@ typedef enum{
 	PLANT_EDITOR_DONE
 }PlantEditorResult;
 
-void PlantEditor_Enter(Plant_t *plant);
+/* Войти в редактор растения. isNew — растение только что добавлено в
+ * PlantStore (создание нового); при Discard такая запись удаляется из Store. */
+void PlantEditor_Enter(Plant_t *plant, bool isNew);
 bool PlantEditor_IsActive(void);
 PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t longPressed);
 const char *PlantEditor_GetLabel(void);

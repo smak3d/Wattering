@@ -348,7 +348,7 @@ void MenuHandlePlantList(EncoderState_t s)
             editedPlantId = plantListId;
             currentMenu = MENU_PLANT_SETTINGS;
             plantIsSelected = 0; // Сброс состояния выбора при выходе из подменю
-            PlantEditor_Enter(PlantStore_Get(editedPlantId));
+            PlantEditor_Enter(PlantStore_Get(editedPlantId), false);
             MenuDrawPlantSettings();
             EncoderResetState();
         }
@@ -438,7 +438,7 @@ void MenuHandlePlantSettings(EncoderState_t s)
 		newPlantCreated = 0;
 		Plant_t *p = PlantStore_Get(editedPlantId);
 		if (p)
-			PlantEditor_Enter(p);
+			PlantEditor_Enter(p, true);
 		MenuDrawPlantSettings();
 		return;
 	}
@@ -506,7 +506,7 @@ void MenuHandlePlantSettings(EncoderState_t s)
 
 	if (!PlantEditor_IsActive())
 	{
-		PlantEditor_Enter(p);
+		PlantEditor_Enter(p, false);
 		MenuDrawPlantSettings();
 		return;
 	}
