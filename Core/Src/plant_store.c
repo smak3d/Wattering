@@ -97,3 +97,11 @@ bool PlantStore_Save(void)
 
     return ok;
 }
+
+bool PlantStore_SavePlant(uint8_t index)
+{
+    if (index >= store.count)
+        return false;
+
+    return FlashWritePlant(index, &store.plants[index]);
+}

@@ -31,14 +31,19 @@ typedef enum {
     WATERING_STATE_WATERING
 } WateringState_t;
 
-/* ===================== Внутреннее состояние ==================== */
+/* ===================== Централизованное состояние подсистемы ==================== */
 
-static WateringState_t  s_state           = WATERING_STATE_IDLE;
-static uint32_t         s_wateringStartTick = 0;
-static uint8_t          s_wateringPlantIndex = 0;
-static uint32_t         s_lastCheckTick = 0;
-static uint32_t         s_lastFiredBoundary = 0;
-static uint8_t          s_lastFiredPlantIndex = 0;
+typedef struct {
+    WateringState_t state;          /* текущее состояние КА            */
+    uint32_t        nextWateringTime; /* ближайшая будущая граница (epoch сек) */
+    uint32_t        wateringStartTick; /* момент запуска насоса (HAL_GetTick) */
+    uint8_t         wateringPlantIndex; /* индекс поливаемого растения   */
+    uint32_t        wateringDurationMs;  /* длительность полива в мс      */
+    uint32_t        lastCheckTick;    /* такт последнего чтения RTC    */
+    bool            isInitialized;    /* признак первого вызова после рестарта */
+} WateringContext_t;
+
+static WateringContext_t ctx;
 
 /* ===================== Вспомогательные функции ==================== */
 
@@ -113,6 +118,37 @@ static bool RTC_IsValid(const DateTime_t *dt)
     return true;
 }
 
+/* Вычисляет текущую границу расписания для растения:
+ * boundary = T0 + floor((Tnow - T0) / I) * I
+ * Если Tnow < T0 — возвращает T0 (первая граница ещё не наступила). */
+static uint32_t ComputeCurrentBoundary(const Plant_t *p, uint32_t currentSeconds)
+{
+    uint32_t intervalSeconds = (uint32_t)p->wateringFrequency * 3600UL;
+    uint32_t t0 = p->wateringLastTime;
+
+    if (currentSeconds < t0)
+        return t0;
+
+    uint32_t k = (currentSeconds - t0) / intervalSeconds;
+    return t0 + k * intervalSeconds;
+}
+
+/* Вычисляет ближайшую БУДУЩУЮ границу после перезапуска:
+ * nextBoundary = T0 + (floor((Tnow - T0) / I) + 1) * I
+ * Если Tnow < T0 — 다음 граница — сам T0.
+ * Пропущенные границы во время отключения питания не восстанавливаются. */
+static uint32_t ComputeNextFutureBoundary(const Plant_t *p, uint32_t currentSeconds)
+{
+    uint32_t intervalSeconds = (uint32_t)p->wateringFrequency * 3600UL;
+    uint32_t t0 = p->wateringLastTime;
+
+    if (currentSeconds < t0)
+        return t0;
+
+    uint32_t k = (currentSeconds - t0) / intervalSeconds;
+    return t0 + (k + 1U) * intervalSeconds;
+}
+
 /* ===================== Публичный API ==================== */
 
 void Watering_Init(void)
@@ -136,23 +172,25 @@ void Watering_Init(void)
 
     AllOutputs_Off();
 
-    s_state = WATERING_STATE_IDLE;
-    s_wateringStartTick = 0;
-    s_wateringPlantIndex = 0;
-    s_lastFiredBoundary = 0;
-    s_lastFiredPlantIndex = 0;
+    ctx.state = WATERING_STATE_IDLE;
+    ctx.nextWateringTime = 0;
+    ctx.wateringStartTick = 0;
+    ctx.wateringPlantIndex = 0;
+    ctx.wateringDurationMs = 0;
+    ctx.lastCheckTick = 0;
+    ctx.isInitialized = false;
 }
 
 void Watering_Update(void)
 {
-    switch (s_state)
+    switch (ctx.state)
     {
     case WATERING_STATE_IDLE:
     {
         uint32_t nowTick = HAL_GetTick();
-        if (nowTick - s_lastCheckTick < 1000U)
+        if (nowTick - ctx.lastCheckTick < 1000U)
             break;
-        s_lastCheckTick = nowTick;
+        ctx.lastCheckTick = nowTick;
 
         DateTime_t now;
         DS1302_GetTime(&now);
@@ -162,6 +200,49 @@ void Watering_Update(void)
 
         uint32_t currentSeconds = DateTimeToEpochSeconds(&now);
 
+        /* Первый вызов после перезапуска: вычисляем ближайшую будущую границу,
+         * не запуская полив немедленно. Пропущенные сроки не восстанавливаются. */
+        if (!ctx.isInitialized)
+        {
+            ctx.isInitialized = true;
+
+            uint32_t minBoundary = 0xFFFFFFFFU;
+            uint8_t  minIndex  = 0;
+            bool     found     = false;
+
+            uint8_t count = PlantStore_GetCount();
+            for (uint8_t i = 0; i < count; i++)
+            {
+                Plant_t *p = PlantStore_Get(i);
+                if (!p)
+                    continue;
+                if (!PlantIsActive(p))
+                    continue;
+                if (Plant_GetWateringMode(p) != WATERING_MODE_TIMER)
+                    continue;
+                if (p->wateringFrequency == 0)
+                    continue;
+                if (!p->wateringTimerInitialized)
+                    continue;
+
+                uint32_t nextBoundary = ComputeNextFutureBoundary(p, currentSeconds);
+                if (nextBoundary < minBoundary)
+                {
+                    minBoundary = nextBoundary;
+                    minIndex = i;
+                    found = true;
+                }
+            }
+
+            if (found)
+            {
+                ctx.nextWateringTime = minBoundary;
+                ctx.wateringPlantIndex = minIndex;
+            }
+            break;
+        }
+
+        /* Обычная работа: ищем растение, чья граница наступила */
         uint8_t count = PlantStore_GetCount();
         for (uint8_t i = 0; i < count; i++)
         {
@@ -181,31 +262,29 @@ void Watering_Update(void)
             uint32_t intervalSeconds = (uint32_t)p->wateringFrequency * 3600UL;
             uint32_t t0 = p->wateringLastTime;
 
-            /* Если текущее время ещё не наступило точка отсчёта — ждём */
             if (currentSeconds < t0)
                 continue;
 
-            /* Количество полностью прошедших интервалов с T0 */
-            uint32_t k = (currentSeconds - t0) / intervalSeconds;
+            uint32_t boundary = ComputeCurrentBoundary(p, currentSeconds);
 
-            /* Граница, на которую уже должен был наступить (или наступила) полив */
-            uint32_t currentBoundary = t0 + k * intervalSeconds;
-
-            /* Не запускать повторно один и тот же срок для одного растения */
-            if (s_lastFiredPlantIndex == i && currentBoundary == s_lastFiredBoundary)
+            /* Граница должна быть не раньше следующей запланированной,
+             * иначе этот срок уже был обработан (или пропущен после рестарта). */
+            if (boundary < ctx.nextWateringTime)
                 continue;
 
-            /* Время пришло или прошло — запускаем полив */
-            s_wateringPlantIndex = i;
-            s_wateringStartTick = HAL_GetTick();
-            s_lastFiredPlantIndex = i;
-            s_lastFiredBoundary = currentBoundary;
+            /* Время пришло — запускаем полив */
+            ctx.wateringPlantIndex = i;
+            ctx.wateringStartTick = HAL_GetTick();
+            ctx.wateringDurationMs = (uint32_t)p->wateringDuration * 1000UL;
+
+            /* Следующая граница для этого растения — текущая + интервал */
+            ctx.nextWateringTime = boundary + intervalSeconds;
 
             Valve_Set(true);
             Pump_Set(true);
             Led_Set(true);
 
-            s_state = WATERING_STATE_WATERING;
+            ctx.state = WATERING_STATE_WATERING;
             break;
         }
         break;
@@ -213,22 +292,22 @@ void Watering_Update(void)
 
     case WATERING_STATE_WATERING:
     {
-        Plant_t *p = PlantStore_Get(s_wateringPlantIndex);
+        Plant_t *p = PlantStore_Get(ctx.wateringPlantIndex);
         if (!p)
         {
             AllOutputs_Off();
-            s_state = WATERING_STATE_IDLE;
+            ctx.state = WATERING_STATE_IDLE;
             break;
         }
 
-        uint32_t elapsed = HAL_GetTick() - s_wateringStartTick;
-        if (elapsed >= (uint32_t)p->wateringDuration * 1000UL)
+        uint32_t elapsed = HAL_GetTick() - ctx.wateringStartTick;
+        if (elapsed >= ctx.wateringDurationMs)
         {
             Pump_Set(false);
             Valve_Set(false);
             Led_Set(false);
 
-            s_state = WATERING_STATE_IDLE;
+            ctx.state = WATERING_STATE_IDLE;
         }
         break;
     }
@@ -266,6 +345,10 @@ bool Watering_NeedsTimerInit(const Plant_t *before, const Plant_t *after)
 
 void Watering_StartNow(uint8_t plantIndex)
 {
+    /* Не перезаписывать активную операцию полива */
+    if (ctx.state == WATERING_STATE_WATERING)
+        return;
+
     Plant_t *p = PlantStore_Get(plantIndex);
     if (!p)
         return;
@@ -278,25 +361,32 @@ void Watering_StartNow(uint8_t plantIndex)
 
     uint32_t currentSeconds = DateTimeToEpochSeconds(&now);
 
+    /* T0 = текущее время (фактический момент первого полива) */
     p->wateringLastTime = currentSeconds;
     p->wateringTimerInitialized = 1;
 
-    s_wateringPlantIndex = plantIndex;
-    s_wateringStartTick = HAL_GetTick();
-    s_lastFiredPlantIndex = plantIndex;
-    s_lastFiredBoundary = currentSeconds;
+    ctx.wateringPlantIndex = plantIndex;
+    ctx.wateringStartTick = HAL_GetTick();
+    ctx.wateringDurationMs = (uint32_t)p->wateringDuration * 1000UL;
+    /* Следующая граница после текущего запуска */
+    ctx.nextWateringTime = currentSeconds + (uint32_t)p->wateringFrequency * 3600UL;
+    ctx.isInitialized = true;
 
     Valve_Set(true);
     Pump_Set(true);
     Led_Set(true);
 
-    s_state = WATERING_STATE_WATERING;
+    ctx.state = WATERING_STATE_WATERING;
 
-    PlantStore_Save();
+    PlantStore_SavePlant(plantIndex);
 }
 
 void Watering_StartAt(uint8_t plantIndex, uint32_t epochSeconds)
 {
+    /* Не перезаписывать активную операцию полива */
+    if (ctx.state == WATERING_STATE_WATERING)
+        return;
+
     Plant_t *p = PlantStore_Get(plantIndex);
     if (!p)
         return;
@@ -304,12 +394,29 @@ void Watering_StartAt(uint8_t plantIndex, uint32_t epochSeconds)
     if (p->wateringFrequency == 0)
         return;
 
-    /* T0 — это выбранное пользователем время первого полива.
-     * Следующие границы считаются как T0 + k * interval. */
+    /* T0 — это выбранное пользователем время первого полива. */
     p->wateringLastTime = epochSeconds;
     p->wateringTimerInitialized = 1;
 
-    PlantStore_Save();
+    /* Определяем ближайшую будущую границу относительно текущего времени RTC.
+     * Если выбранное время в прошлом — пропускаем его, следующая граница
+     * вычисляется по формуле T0 + (k+1)*I. */
+    DateTime_t now;
+    DS1302_GetTime(&now);
+
+    if (RTC_IsValid(&now))
+    {
+        uint32_t currentSeconds = DateTimeToEpochSeconds(&now);
+        ctx.nextWateringTime = ComputeNextFutureBoundary(p, currentSeconds);
+    }
+    else
+    {
+        ctx.nextWateringTime = epochSeconds;
+    }
+
+    ctx.isInitialized = true;
+
+    PlantStore_SavePlant(plantIndex);
 }
 
 uint32_t Watering_ComputeEpochToday(uint8_t hour, uint8_t min)

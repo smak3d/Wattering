@@ -46,4 +46,8 @@ uint8_t PlantStore_GetCount(void);
  * true при успешной записи всех записей. */
 bool PlantStore_Save(void);
 
+/* Сохранить только одного растения по индексу во Flash.
+ * Минимизирует износ Flash при изменении одного поля (например T0). */
+bool PlantStore_SavePlant(uint8_t index);
+
 #endif /* PLANT_STORE_H_ */
