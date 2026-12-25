@@ -174,11 +174,12 @@ typedef enum {
 } EditState;
 
 static bool active = false;
-static Plant_t *editPlant = 0;
+static Plant_t *editPlant = 0;   /* исходный экземпляр в PlantStore (цель сохранения) */
+static Plant_t workPlant;        /* рабочая копия, все правки идут только в неё */
+static Plant_t origPlant;        /* снимок состояния на входе: dirty-сенсор и источник revert */
 static EditState state = EDIT_STATE_NAVIGATE;
 static uint8_t visibleIdx = 0;
 static bool inValueEdit = false;
-static uint8_t plantDirty = 0;
 
 // Последний редактируемый индекс символа: name[PLANT_NAME_MAX_LEN-1]
 // всегда хранит завершающий '\0', поэтому редактируем только 0..(MAX-2).
@@ -202,6 +203,8 @@ static uint8_t s_wtMin = 0;
 /* Сеансовый признак: пользователь подтвердил In в текущем открытии Watering?.
  * Не сохраняется во Flash и не заменяет persistent wateringTimerInitialized. */
 static bool s_wtInSet = false;
+/* Сеансовый признак: пользователь выбрал Now. Насос запускается только при Save. */
+static bool s_wtNowPending = false;
 
 static void epoch_to_hm(uint32_t epoch, uint8_t *hour, uint8_t *min)
 {
@@ -219,21 +222,21 @@ static int plant_index_of(const Plant_t *p)
 	return -1;
 }
 
-static void wt_init_time_from_plant_or_rtc(void)
+static void wt_init_time_from_work_or_rtc(void)
 {
 	int idx = plant_index_of(editPlant);
 	if (idx < 0)
 	{
-		/* Указатель не принадлежит PlantStore: берем текущее RTC. */
+		/* Указатель не принадлежит PlantStore: берём текущее RTC. */
 		DateTime_t now;
 		DS1302_GetTime(&now);
 		s_wtHour = now.hour;
 		s_wtMin = now.min;
 		return;
 	}
-	Plant_t *p = PlantStore_Get((uint8_t)idx);
-	if (p && p->wateringTimerInitialized)
-		epoch_to_hm(p->wateringStartTime, &s_wtHour, &s_wtMin);
+	/* Берём время из рабочей копии, а не повторно из PlantStore. */
+	if (workPlant.wateringTimerInitialized)
+		epoch_to_hm(workPlant.wateringStartTime, &s_wtHour, &s_wtMin);
 	else
 	{
 		DateTime_t now;
@@ -245,53 +248,14 @@ static void wt_init_time_from_plant_or_rtc(void)
 
 static void wt_confirm_time(void)
 {
-	int idx = plant_index_of(editPlant);
-	if (idx < 0)
-		return;
-	Plant_t *p = PlantStore_Get((uint8_t)idx);
-	if (!p)
-		return;
 	uint32_t epoch = Watering_ComputeEpochToday(s_wtHour, s_wtMin);
 	if (epoch == 0)
 		return; /* RTC некорректен */
-	p->wateringStartTime = epoch;
-	p->wateringTimerInitialized = 1;
+	/* Запись только в рабочую копию. PlantStore и działющий таймер не трогаем. */
+	workPlant.wateringStartTime = epoch;
+	workPlant.wateringTimerInitialized = 1;
 	s_wtInSet = true;
-	PlantStore_SavePlant((uint8_t)idx);
-}
-
-static void wt_execute(void)
-{
-	int idx = plant_index_of(editPlant);
-	if (idx < 0)
-		return;
-	Plant_t *p = PlantStore_Get((uint8_t)idx);
-	if (!p)
-		return;
-
-	if (s_wtOption == 0)
-	{
-		/* Now */
-		if (s_wtInSet)
-		{
-			/* Сценарий 1: In установлен в этом сеансе, курсор на Now ->
-			 * пустить сейчас, T0 = время In */
-			Watering_StartNowAt((uint8_t)idx, p->wateringStartTime);
-		}
-		else
-		{
-			/* Сценарий 3: Now без In в этом сеансе -> пустить сейчас,
-			 * T0 = текущее время RTC, а не старое сохранённое значение */
-			Watering_StartNow((uint8_t)idx);
-		}
-	}
-	else
-	{
-		/* In: точка отсчёта уже зафиксирована при подтверждении In
-		 * (сценарий 2). Немедленный полив не запускаем. */
-		if (s_wtInSet)
-			Watering_StartAt((uint8_t)idx, p->wateringStartTime);
-	}
+	s_wtState = WT_IDLE;
 }
 
 static const char *wt_get_value(void)
@@ -366,16 +330,15 @@ static PlantEditorResult wt_handle(int delta, uint8_t buttonPressed, uint8_t lon
 		{
 			if (s_wtOption == 1)
 			{
-				wt_init_time_from_plant_or_rtc();
+				wt_init_time_from_work_or_rtc();
 				s_wtState = WT_EDIT_HOUR;
 			}
 			else
 			{
-				/* Now: подтвердить вариант -> применить и выйти */
-				wt_execute();
-				active = false;
-				EncoderResetState();
-				return PLANT_EDITOR_DONE;
+				/* Now: фиксируем намерение немедленного полива.
+				 * Насос не запускаем во время редактирования — только при Save. */
+				s_wtNowPending = true;
+				s_wtState = WT_IDLE;
 			}
 		}
 		else if (s_wtState == WT_EDIT_HOUR)
@@ -384,9 +347,8 @@ static PlantEditorResult wt_handle(int delta, uint8_t buttonPressed, uint8_t lon
 		}
 		else
 		{
-			/* WT_EDIT_MIN: подтвердить время In (сценарий 2: T0 без полива) */
+			/* WT_EDIT_MIN: подтвердить время In (Т0 только в рабочей копии) */
 			wt_confirm_time();
-			s_wtState = WT_NAV;
 		}
 		EncoderResetState();
 		return PLANT_EDITOR_ACTIVE;
@@ -401,22 +363,22 @@ static uint8_t lastCharIdx = 255; // Invalid index to force initial draw
 static void PlantEditor_DrawName(void)
 {
     // Redraw only if name changed or cursor position changed
-    if (strcmp(lastName, editPlant->name) != 0 || lastCharIdx != nameCharIdx)
+    if (strcmp(lastName, workPlant.name) != 0 || lastCharIdx != nameCharIdx)
     {
         I2C_LCD_Clear(I2C_LCD_1);
         I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
         I2C_LCD_WriteString(I2C_LCD_1, "Enter plant name:");
 
         I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
-        I2C_LCD_WriteString(I2C_LCD_1, editPlant->name);
+        I2C_LCD_WriteString(I2C_LCD_1, workPlant.name);
 
         // Pad with underscores for remaining positions (16-колоночная строка LCD)
-        for (int i = strlen(editPlant->name); i < PLANT_NAME_MAX_LEN; i++)
+        for (int i = strlen(workPlant.name); i < PLANT_NAME_MAX_LEN; i++)
         {
             I2C_LCD_WriteChar(I2C_LCD_1, '_');
         }
 
-        strcpy(lastName, editPlant->name);
+        strcpy(lastName, workPlant.name);
         lastCharIdx = nameCharIdx;
     }
 
@@ -426,7 +388,7 @@ static void PlantEditor_DrawName(void)
 
 static void PlantEditor_EditChar(int delta)
 {
-    char *name = editPlant->name;
+    char *name = workPlant.name;
 
     // Защита от выхода за последний редактируемый слот
     if (nameCharIdx > NAME_LAST_EDIT_IDX)
@@ -449,8 +411,6 @@ static void PlantEditor_EditChar(int delta)
     name[nameCharIdx] = current;
     // nameCharIdx <= NAME_LAST_EDIT_IDX, поэтому nameCharIdx+1 <= MAX-1 — в границах
     name[nameCharIdx + 1] = '\0';
-
-    plantDirty = 1;
 }
 
 /* ---------- Public API ---------- */
@@ -462,6 +422,9 @@ void PlantEditor_Enter(Plant_t *plant)
         return;
 
     editPlant = plant;
+    /* Рабочая копия — независимая копия исходного состояния. */
+    memcpy(&workPlant, plant, sizeof(workPlant));
+    memcpy(&origPlant, &workPlant, sizeof(origPlant));
     active = true;
     state = EDIT_STATE_NAVIGATE;
     visibleIdx = 0;
@@ -470,7 +433,7 @@ void PlantEditor_Enter(Plant_t *plant)
     s_wtOption = 0;
     s_wtState = WT_IDLE;
     s_wtInSet = false;
-    wt_init_time_from_plant_or_rtc();
+    wt_init_time_from_work_or_rtc();
     // Инвалидация кэша: принудительная полная перерисовка при каждом входе,
     // независимо от предыдущего состояния LCD
     lastName[0] = '\0';
@@ -484,12 +447,12 @@ bool PlantEditor_IsActive(void)
 
 bool PlantEditor_IsDirty(void)
 {
-    return plantDirty;
+    return memcmp(&workPlant, &origPlant, sizeof(workPlant)) != 0;
 }
 
 void PlantEditor_ClearDirty(void)
 {
-    plantDirty = 0;
+    memcpy(&origPlant, &workPlant, sizeof(origPlant));
 }
 
 const char *PlantEditor_GetLabel(void)
@@ -518,16 +481,16 @@ const char *PlantEditor_GetValue(void)
         return "--";
 
     const PlantMenuItem *item = &plantMenu[arrIdx];
-    void *ptr = (uint8_t*)editPlant + item->offset;
+    void *ptr = (uint8_t*)&workPlant + item->offset;
 
     switch (item->type)
     {
     case TYPE_BOOL:
     {
         if (item->id == PLANT_SETTINGS_WATERING_MODE)
-            return Plant_GetWateringMode(editPlant) == WATERING_MODE_TIMER ? "Timer" : "Moisture";
+            return Plant_GetWateringMode(&workPlant) == WATERING_MODE_TIMER ? "Timer" : "Moisture";
         PlantFlags_t flag = (PlantFlags_t)item->offset;
-        return PlantGetFlag(editPlant, flag) ? "ON" : "OFF";
+        return PlantGetFlag(&workPlant, flag) ? "ON" : "OFF";
     }
     case TYPE_UINT8:
     {
@@ -555,7 +518,7 @@ const char *PlantEditor_GetValue(void)
     }
     case TYPE_STRING:
     {
-        return editPlant->name[0] != '\0' ? editPlant->name : "--";
+        return workPlant.name[0] != '\0' ? workPlant.name : "--";
     }
     case TYPE_WATERING:
         return wt_get_value();
@@ -578,6 +541,66 @@ int8_t PlantEditor_WateringTimeSegment(void)
 	return -1;
 }
 
+/* ---------- Единое сохранение и применение ---------- */
+
+/* Применить рабочую копию к исходному экземпляру, записать в PlantStore,
+ * применить конфигурацию к работающей системе и выполнить отложенные
+ * физические действия (пуск насоса при Now). Возвращает true при успехе. */
+bool PlantEditor_Commit(void)
+{
+	if (editPlant == 0)
+		return false;
+
+	int idx = plant_index_of(editPlant);
+	if (idx < 0)
+		return false;
+
+	DateTime_t now;
+	DS1302_GetTime(&now);
+	bool rtcValid = DS1302_IsTimeValid() != 0;
+	uint32_t t0 = 0;
+
+	/* Если пользователь выбрал Now — точка отсчёта = текущий момент RTC. */
+	if (s_wtNowPending)
+	{
+		if (rtcValid)
+		{
+			t0 = Watering_ComputeEpochToday(now.hour, now.min);
+			workPlant.wateringStartTime = t0;
+			workPlant.wateringTimerInitialized = 1;
+		}
+		s_wtNowPending = false;
+	}
+
+	/* Записать итоговую рабочую копию в acting-экземпляр PlantStore. */
+	memcpy(editPlant, &workPlant, sizeof(workPlant));
+
+	/* Записать конфигурацию во Flash. */
+	if (!PlantStore_SavePlant((uint8_t)idx))
+		return false;
+
+	/* Применить конфигурацию к работающей системе. */
+	if (Plant_GetWateringMode(&workPlant) == WATERING_MODE_TIMER
+	    && workPlant.wateringTimerInitialized)
+	{
+		if (t0 != 0)
+		{
+			/* Now: запустить насос немедленно и пересчитать расписание от T0. */
+			Watering_StartNowAt((uint8_t)idx, t0);
+		}
+		else
+		{
+			/* Сохранённое расписание: пересчитать границу, без пуска насоса. */
+			Watering_StartAt((uint8_t)idx, workPlant.wateringStartTime);
+		}
+	}
+
+	/* Снимок исходного состояния обновляется: изменения закоммичены. */
+	memcpy(&origPlant, &workPlant, sizeof(origPlant));
+
+	return true;
+}
+
 PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t longPressed)
 {
     if (!active || editPlant == 0)
@@ -586,13 +609,12 @@ PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t l
     /* --- Name editing sub-mode --- */
     if (state == EDIT_STATE_EDIT_NAME)
     {
-        char *name = editPlant->name;
+        char *name = workPlant.name;
 
         if (longPressed)
         {
             state = EDIT_STATE_NAVIGATE;
             active = false;
-            plantDirty = 1;
             EncoderResetState();
             return PLANT_EDITOR_DONE;
         }
@@ -614,8 +636,6 @@ PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t l
             {
                 state = EDIT_STATE_NAVIGATE;
                 active = false;
-                if (!isEmpty)
-                    plantDirty = 1;
                 return PLANT_EDITOR_DONE;
             }
             else
@@ -642,7 +662,6 @@ PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t l
         if (inValueEdit)
         {
             inValueEdit = false;
-            plantDirty = 1;
             EncoderResetState();
             return PLANT_EDITOR_ACTIVE;
         }
@@ -656,8 +675,7 @@ PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t l
     {
         if (inValueEdit)
         {
-            changeValue(item, editPlant, delta);
-            plantDirty = 1;
+            changeValue(item, &workPlant, delta);
         }
         else
         {
@@ -675,15 +693,13 @@ PlantEditorResult PlantEditor_Handle(int delta, uint8_t buttonPressed, uint8_t l
         if (inValueEdit)
         {
             inValueEdit = false;
-            plantDirty = 1;
             return PLANT_EDITOR_ACTIVE;
         }
 
         switch(item->type)
         {
         case TYPE_BOOL:
-            changeValue(item, editPlant, 1);
-            plantDirty = 1;
+            changeValue(item, &workPlant, 1);
             return PLANT_EDITOR_ACTIVE;
         case TYPE_UINT8:
         case TYPE_UINT16:

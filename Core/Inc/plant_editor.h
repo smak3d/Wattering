@@ -20,4 +20,7 @@ int8_t PlantEditor_WateringTimeSegment(void);
 bool PlantEditor_IsDirty(void);
 void PlantEditor_ClearDirty(void);
 
+/* Применить рабочую копию, записать в PlantStore и применить к системе (Save). */
+bool PlantEditor_Commit(void);
+
 #endif /* INC_PLANT_EDITOR_H_ */

@@ -387,8 +387,6 @@ void Watering_StartNowAt(uint8_t plantIndex, uint32_t t0)
     Led_Set(true);
 
     ctx.state = WATERING_STATE_WATERING;
-
-    PlantStore_SavePlant(plantIndex);
 }
 
 void Watering_StartAt(uint8_t plantIndex, uint32_t epochSeconds)
@@ -425,8 +423,6 @@ void Watering_StartAt(uint8_t plantIndex, uint32_t epochSeconds)
     }
 
     ctx.isInitialized = true;
-
-    PlantStore_SavePlant(plantIndex);
 }
 
 uint32_t Watering_ComputeEpochToday(uint8_t hour, uint8_t min)

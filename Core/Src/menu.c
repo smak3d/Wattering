@@ -34,6 +34,22 @@ static const char* listMenuItems[] = {"Settings editor", "Delete Plant", "Exit" 
 static const uint8_t mainMenuItemsCount = sizeof(mainMenuItems)/sizeof(mainMenuItems[0]);
 static const uint8_t listMenuItemsCount = sizeof(listMenuItems)/sizeof(listMenuItems[0]);
 
+/* Диалог подтверждения сохранения при выходе из PlantEditor. */
+static uint8_t saveConfirm = 0;   /* 0 = диалог не показан, 1 = показан */
+static uint8_t saveYes = 1;       /* 1 = Save выбран, 0 = Discard */
+
+static void MenuDrawSaveConfirm(void)
+{
+    I2C_LCD_Clear(I2C_LCD_1);
+    I2C_LCD_SetCursor(I2C_LCD_1, 0, 0);
+    I2C_LCD_WriteString(I2C_LCD_1, "Save changes?");
+    I2C_LCD_SetCursor(I2C_LCD_1, 0, 1);
+    if (saveYes)
+        I2C_LCD_WriteString(I2C_LCD_1, ">Save  Discard");
+    else
+        I2C_LCD_WriteString(I2C_LCD_1, " Save  >Discard");
+}
+
 
 void MenuInit(void)
 {
@@ -451,15 +467,19 @@ void MenuHandlePlantSettings(EncoderState_t s)
 
 	if (PlantEditor_Handle(delta, buttonPressed, longPressed) == PLANT_EDITOR_DONE)
 	{
-		if (PlantEditor_IsDirty())
+		if (!PlantEditor_IsDirty())
 		{
-			PlantStore_Save();
-			PlantEditor_ClearDirty();
+			currentMenu = MENU_MAIN;
+			I2C_LCD_Clear(I2C_LCD_1);
+			MenuDrawMainMenu();
+			return;
 		}
 
-		currentMenu = MENU_MAIN;
-		I2C_LCD_Clear(I2C_LCD_1);
-		MenuDrawMainMenu();
+		saveConfirm = 1;
+		saveYes = 1;
+		MenuDrawSaveConfirm();
+		EncoderResetState();
+		return;
 	}
 	else
 	{

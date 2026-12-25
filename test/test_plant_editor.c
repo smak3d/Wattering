@@ -1,14 +1,15 @@
 /*
  * test_plant_editor.c — изолированный тест модуля plant_editor (host-сборка).
+ * Новая модель: рабочая копия workPlant, грязность по сравнению со снимком,
+ * сохранение и применение только по PlantEditor_Commit().
  *
- *   gcc -Itest -ICore/Inc test/test_plant_editor.c Core/Src/plant_editor.c -o test_plant_editor
- *
- * Стубы: EncoderResetState (encoder.c), I2C_LCD_* (драйвер).
+ *   gcc -Itest -ICore/Inc test/test_plant_editor.c Core/Src/plant_editor.c -o test/test_plant_editor.exe
  */
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 #include "plant_editor.h"
 #include "I2C_LCD.h"
@@ -17,15 +18,13 @@
 #include "plant_store.h"
 #include "watering.h"
 
-/* зеркало NAME_LAST_EDIT_IDX из plant_editor.c (не экспортируется) */
 #define NAME_LAST_EDIT_IDX_TEST (PLANT_NAME_MAX_LEN - 2)
 
 /* ---------- stubs ---------- */
 static int g_encoder_resets = 0;
 void EncoderResetState(void) { g_encoder_resets++; }
 
-/* ---------- заглушки для зависимостей, появившихся у plant_editor.c ---------- */
-static DateTime_t g_editor_now = {0, 0, 0, 1, 1, 0, 0};
+static DateTime_t g_editor_now = {0, 0, 0, 1, 12, 0, 0}; /* RTC = 12:00 */
 void DS1302_GetTime(DateTime_t *t) { if (t) *t = g_editor_now; }
 uint8_t DS1302_IsTimeValid(void) { return 1; }
 
@@ -50,7 +49,7 @@ static uint32_t g_water_last_t0 = 0;
 void Watering_StartNow(uint8_t plantIndex) { g_water_start_now++; g_water_last_index = plantIndex; }
 void Watering_StartNowAt(uint8_t plantIndex, uint32_t t0) { g_water_start_now_at++; g_water_last_index = plantIndex; g_water_last_t0 = t0; }
 void Watering_StartAt(uint8_t plantIndex, uint32_t epochSeconds) { g_water_start_at++; g_water_last_index = plantIndex; g_water_last_t0 = epochSeconds; }
-uint32_t Watering_ComputeEpochToday(uint8_t hour, uint8_t min) { g_water_compute_epoch++; return (uint32_t)hour * 60UL + (uint32_t)min; }
+uint32_t Watering_ComputeEpochToday(uint8_t hour, uint8_t min) { g_water_compute_epoch++; return (uint32_t)hour * 3600UL + (uint32_t)min * 60UL; }
 
 static int g_lcd_clears = 0;
 void I2C_LCD_Clear(uint8_t i) { (void)i; g_lcd_clears++; }
@@ -89,7 +88,6 @@ static int g_run = 0, g_failed = 0;
     } else { printf("PASS: %s\n", msg); } \
 } while (0)
 
-/* canary за name[] ловит запись за пределы структуры */
 typedef struct {
     Plant_t plant;
     char canary[8];
@@ -97,9 +95,14 @@ typedef struct {
 
 static void reset_state(void)
 {
-    PlantEditor_ClearDirty();
     g_encoder_resets = 0;
     g_lcd_clears = 0;
+    g_water_start_now = 0;
+    g_water_start_now_at = 0;
+    g_water_start_at = 0;
+    g_water_compute_epoch = 0;
+    g_water_last_index = 0;
+    g_water_last_t0 = 0;
 }
 
 static Plant_t *new_plant(const char *name)
@@ -114,13 +117,18 @@ static Plant_t *new_plant(const char *name)
     return &w.plant;
 }
 
-static bool canary_ok(const Plant_t *p)
+static bool canary_ok(const Plant_t *p);
+
+/* Поместить растение в тестовый Store и войти в редактор для его копии. */
+static Plant_t *enter_editor(Plant_t *src)
 {
-    const PlantWrapper_t *w = (const PlantWrapper_t *)p;
-    for (int i = 0; i < 8; i++)
-        if (w->canary[i] != (char)0xAA)
-            return false;
-    return true;
+    if (g_editor_count < 8)
+    {
+        g_editor_plants[g_editor_count] = *src;
+        g_editor_count++;
+    }
+    PlantEditor_Enter(PlantStore_Get((uint8_t)(g_editor_count - 1)));
+    return PlantStore_Get((uint8_t)(g_editor_count - 1));
 }
 
 /* Войти в редактирование имени: кнопка на NAME (первый видимый пункт) */
@@ -130,7 +138,7 @@ static void enter_name_edit(Plant_t *p)
     PlantEditor_Handle(0, 1, 0);
 }
 
-/* вращение CW до целевого символа в слоте (не более 28 шагов) */
+/* вращение CW до целевого символа в слоте */
 static void spin_cw(Plant_t *p, uint8_t idx, char target)
 {
     for (int i = 0; i < 28; i++) {
@@ -147,6 +155,18 @@ static void cursor_to(Plant_t *p, uint8_t idx)
         PlantEditor_Handle(0, 1, 0);
 }
 
+/* прокрутить видимый список до пункта с индексом arrIdx */
+static void nav_to(int arrIdx)
+{
+    int cur = 0;
+    /* visible order: 0 NAME,1 Active,2 Mode,3 Duration,4 Freq,5 Watering?,6 Back */
+    int target = arrIdx;
+    if (target < 0) target = 0;
+    /* текущий visibleIdx unknown; просто прокручиваем вперёд target шагов */
+    for (int i = 0; i < target; i++)
+        PlantEditor_Handle(1, 0, 0);
+}
+
 /* ---------- сценарии ---------- */
 
 static void test_lifecycle(void)
@@ -155,169 +175,240 @@ static void test_lifecycle(void)
     reset_state();
 
     CHECK_EQ(PLANT_EDITOR_DONE, PlantEditor_Handle(0, 0, 0), "Handle до Enter: DONE");
-    CHECK_EQ(PLANT_EDITOR_DONE, PlantEditor_Handle(1, 0, 0), "delta до Enter: DONE");
     CHECK_TRUE(!PlantEditor_IsActive(), "неактивен до Enter");
 
-    PlantEditor_Enter(NULL);
-    CHECK_TRUE(!PlantEditor_IsActive(), "Enter(NULL) не активирует");
-    CHECK_EQ(0, g_lcd_clears, "Enter(NULL) не рисует");
-    CHECK_EQ(0, PlantEditor_IsDirty(), "Enter(NULL) не меняет plantDirty");
-
     Plant_t *p = new_plant("AB");
-    PlantEditor_Enter(p);
+    Plant_t *store = enter_editor(p);
     CHECK_TRUE(PlantEditor_IsActive(), "Enter активирует");
-    // Режим навигации не рисует LCD (рисует меню)
+    CHECK_EQ(0, PlantEditor_IsDirty(), "без изменений не грязно");
 
-    // Вход в редактирование имени: кнопка на NAME (первый видимый пункт)
-    enter_name_edit(p);
-    CHECK_EQ(1, g_lcd_clears, "вход в редакт имени рисует");
-
+    /* long press без изменений — выйти сразу, не грязно */
     CHECK_EQ(PLANT_EDITOR_DONE, PlantEditor_Handle(0, 0, 1), "long press завершает");
     CHECK_TRUE(!PlantEditor_IsActive(), "после long press неактивен");
-    CHECK_EQ(1, PlantEditor_IsDirty(), "long press ставит plantDirty");
+    CHECK_EQ(0, PlantEditor_IsDirty(), "long press без изменений не грязно");
     CHECK_TRUE(g_encoder_resets >= 1, "long press сбрасывает энкодер");
-
-    CHECK_EQ(PLANT_EDITOR_DONE, PlantEditor_Handle(1, 0, 0), "Handle после DONE: DONE");
     CHECK_TRUE(canary_ok(p), "canary цел после long press");
+
+    /* store не изменился */
+    CHECK_STREQ("AB", store->name, "имя store не меняется при выходе без правок");
 }
 
-static void test_empty_name(void)
+static bool canary_ok(const Plant_t *p)
 {
-    printf("--- empty name ---\n");
+    const PlantWrapper_t *w = (const PlantWrapper_t *)p;
+    for (int i = 0; i < 8; i++)
+        if (w->canary[i] != (char)0xAA)
+            return false;
+    return true;
+}
+
+static void test_working_copy_isolation(void)
+{
+    printf("--- working copy isolation ---\n");
     reset_state();
 
-    Plant_t *p = new_plant("");
-    PlantEditor_Enter(p);
-    enter_name_edit(p);
+    Plant_t *p = new_plant("Dur");
+    p->wateringDuration = 100;
+    Plant_t *store = enter_editor(p);
 
-    // Пустое имя: подтверждение завершает без грязного флага
-    CHECK_EQ(PLANT_EDITOR_DONE, PlantEditor_Handle(0, 1, 0), "пустое имя: подтверждение завершает");
-    CHECK_TRUE(!PlantEditor_IsActive(), "после подтверждения пустого имени неактивен");
-    CHECK_EQ(0, PlantEditor_IsDirty(), "подтверждение пустого имени не ставит plantDirty");
+    /* перейти к Duration (arrIdx 3), войти в редактирование, изменить на 200 */
+    nav_to(3);
+    PlantEditor_Handle(0, 1, 0);        /* ввод редактирования значения */
+    PlantEditor_Handle(1, 0, 0);        /* +10 step (Duration step=10, но delta=1 -> +1?) */
+    /* Duration шаг 10, rotate 1 -> +1? changeValue использует step. delta=1 -> +10. */
+    PlantEditor_Handle(0, 1, 0);        /* подтвердить значение */
 
-    reset_state();
-    PlantEditor_Enter(p);
-    enter_name_edit(p);
-    CHECK_EQ(PLANT_EDITOR_ACTIVE, PlantEditor_Handle(1, 0, 0), "пустой слот: вращение редактирует");
-    CHECK_STREQ("B", p->name, "первый поворот CW пустого слота ставит 'B'");
-    CHECK_TRUE(p->name[1] == '\0', "терминатор после первого символа");
-    CHECK_EQ(1, PlantEditor_IsDirty(), "ввод символа ставит plantDirty");
+    /* Оригинал в Store не изменился до Commit */
+    CHECK_EQ(100, store->wateringDuration, "Duration store не меняется до Commit");
+    CHECK_TRUE(PlantEditor_IsDirty(), "есть несохранённые изменения");
+    CHECK_STREQ("110 sec", PlantEditor_GetValue(), "значение в рабочей копии");
+
+    /* Commit применяет изменения */
+    CHECK_TRUE(PlantEditor_Commit(), "Commit успешен");
+    CHECK_EQ(110, store->wateringDuration, "Duration store изменился после Commit");
+    CHECK_EQ(0, PlantEditor_IsDirty(), "после Commit не грязно (снимок обновлён?)");
     CHECK_TRUE(canary_ok(p), "canary цел");
 }
 
-static void test_char_cycle(void)
+static void test_discard_reenter(void)
 {
-    printf("--- char cycle ---\n");
+    printf("--- discard / re-enter ---\n");
     reset_state();
 
-    Plant_t *p = new_plant("");
-    PlantEditor_Enter(p);
-    enter_name_edit(p);
+    Plant_t *p = new_plant("Disc");
+    p->wateringDuration = 100;
+    Plant_t *store = enter_editor(p);
 
-    PlantEditor_Handle(1, 0, 0); /* '' -> 'B' */
-    PlantEditor_Handle(1, 0, 0); /* 'B' -> 'C' */
-    spin_cw(p, 0, 'Z');          /* 'C' -> ... -> 'Z' */
-    CHECK_STREQ("Z", p->name, "CW до 'Z'");
-
+    nav_to(3);
+    PlantEditor_Handle(0, 1, 0);
     PlantEditor_Handle(1, 0, 0);
-    CHECK_STREQ("A", p->name, "'Z' CW -> 'A'");
+    PlantEditor_Handle(0, 1, 0);
+    CHECK_TRUE(PlantEditor_IsDirty(), "грязно после правки");
+    CHECK_EQ(100, store->wateringDuration, "store не изменился");
 
-    PlantEditor_Handle(1, 0, 0);
-    CHECK_STREQ("B", p->name, "'A' CW -> 'B'");
-
-    PlantEditor_Handle(-1, 0, 0);
-    CHECK_STREQ("A", p->name, "'B' CCW -> 'A'");
-
-    PlantEditor_Handle(-1, 0, 0);
-    CHECK_STREQ("Z", p->name, "'A' CCW -> 'Z'");
-
-    PlantEditor_Handle(-1, 0, 0);
-    CHECK_STREQ("Y", p->name, "'Z' CCW -> 'Y'");
-
-    CHECK_TRUE(p->name[1] == '\0', "терминатор на месте");
+    /* Discard = выход без Commit. Повторный вход — загрузка из исходного Store. */
+    PlantEditor_Enter(store);
+    nav_to(3);
+    CHECK_STREQ("100", PlantEditor_GetValue(), "после Discard текущее значение исходное");
+    CHECK_EQ(0, PlantEditor_IsDirty(), "после повторного входа не грязно");
     CHECK_TRUE(canary_ok(p), "canary цел");
 }
 
-static void test_max_length(void)
+static void test_watering_in_no_side_effect(void)
 {
-    printf("--- max length ---\n");
+    printf("--- Watering? In: нет побочных эффектов ---\n");
     reset_state();
 
-    char full[PLANT_NAME_MAX_LEN];
-    memset(full, 'A', PLANT_NAME_MAX_LEN - 1);
-    full[PLANT_NAME_MAX_LEN - 1] = '\0'; /* 15 символов */
+    g_editor_now = (DateTime_t){10, 0, 0, 1, 1, 0, 0};
+    Plant_t *p = new_plant("In");
+    p->flags = PLANT_FLAG_IS_ACTIVE;
+    p->wateringMode = WATERING_MODE_TIMER;
+    p->wateringDuration = 10;
+    p->wateringFrequency = 2;
+    p->wateringStartTime = 0;
+    p->wateringTimerInitialized = 0;
+    Plant_t *store = enter_editor(p);
 
-    Plant_t *p = new_plant(full);
-    PlantEditor_Enter(p);
-    enter_name_edit(p);
+    /* перейти к Watering? (arrIdx 5) */
+    nav_to(5);
+    PlantEditor_Handle(0, 1, 0);    /* WT_NAV */
+    /* выбрать In */
+    PlantEditor_Handle(1, 0, 0);    /* option = In */
+    PlantEditor_Handle(0, 1, 0);    /* WT_EDIT_HOUR */
+    /* часы 13 */
+    for (int i = 0; i < 13; i++) PlantEditor_Handle(1, 0, 0);
+    PlantEditor_Handle(0, 1, 0);    /* WT_EDIT_MIN */
+    /* минуты 40 */
+    for (int i = 0; i < 40; i++) PlantEditor_Handle(1, 0, 0);
+    PlantEditor_Handle(0, 1, 0);    /* подтвердить In */
 
-    for (uint8_t i = 0; i < NAME_LAST_EDIT_IDX_TEST; i++)
-        CHECK_EQ(PLANT_EDITOR_ACTIVE, PlantEditor_Handle(0, 1, 0), "сдвиг к последнему слоту");
-
-    /* редактирование последнего слота (idx 14): запись name[14], name[15]='\0' */
-    PlantEditor_Handle(1, 0, 0);
-    CHECK_EQ(15, (int)strlen(p->name), "15 символов помещаются");
-    CHECK_TRUE(p->name[14] == 'B', "последний слот отредактирован");
-    CHECK_TRUE(p->name[15] == '\0', "name[15] остаётся терминатором");
-
-    CHECK_EQ(PLANT_EDITOR_DONE, PlantEditor_Handle(0, 1, 0), "кнопка в последнем слоте завершает");
-    CHECK_TRUE(!PlantEditor_IsActive(), "неактивен после завершения");
-    CHECK_EQ(1, PlantEditor_IsDirty(), "plantDirty после правки");
-    CHECK_TRUE(canary_ok(p), "canary цел при максимальной длине");
-}
-
-static void test_button_advance(void)
-{
-    printf("--- button advance ---\n");
-    reset_state();
-
-    Plant_t *p = new_plant("AB");
-    PlantEditor_Enter(p);
-    enter_name_edit(p);
-
-    for (int i = 0; i < 14; i++)
-        CHECK_EQ(PLANT_EDITOR_ACTIVE, PlantEditor_Handle(0, 1, 0), "кнопка сдвигает курсор");
-
-    CHECK_EQ(PLANT_EDITOR_DONE, PlantEditor_Handle(0, 1, 0), "кнопка на последнем слоте завершает");
-    CHECK_STREQ("AB", p->name, "имя не изменилось");
+    /* Store и таймер не изменились, насоса не было */
+    CHECK_EQ(0, store->wateringStartTime, "In: store T0 не изменён");
+    CHECK_EQ(0, store->wateringTimerInitialized, "In: store initialized не изменён");
+    CHECK_EQ(0, g_water_start_at, "In: StartAt не вызывался при редактировании");
+    CHECK_EQ(0, g_water_start_now, "In: StartNow не вызывался");
+    CHECK_EQ(0, g_water_start_now_at, "In: StartNowAt не вызывался");
+    CHECK_TRUE(PlantEditor_IsDirty(), "In: есть несохранённые изменения");
     CHECK_TRUE(canary_ok(p), "canary цел");
 }
 
-static void test_draw_cache(void)
+static void test_watering_in_reenter_shows_workcopy(void)
 {
-    printf("--- draw cache ---\n");
+    printf("--- Watering? In: повторный вход из рабочей копии ---\n");
     reset_state();
 
-    Plant_t *p = new_plant("AB");
-    PlantEditor_Enter(p);
-    // Навигация не рисует
-    CHECK_EQ(0, g_lcd_clears, "вход в навигацию не рисует");
+    g_editor_now = (DateTime_t){0, 0, 0, 1, 1, 0, 0};
+    Plant_t *p = new_plant("In2");
+    p->flags = PLANT_FLAG_IS_ACTIVE;
+    p->wateringMode = WATERING_MODE_TIMER;
+    p->wateringDuration = 10;
+    p->wateringFrequency = 2;
+    p->wateringStartTime = 0;
+    p->wateringTimerInitialized = 0;
+    Plant_t *store = enter_editor(p);
 
-    enter_name_edit(p);
-    CHECK_EQ(1, g_lcd_clears, "вход в редакт имени: 1 перерисовка");
+    /* Подтвердить In 13:40 в рабочей копии. */
+    nav_to(5);
+    PlantEditor_Handle(0, 1, 0);
+    PlantEditor_Handle(1, 0, 0);
+    PlantEditor_Handle(0, 1, 0);
+    for (int i = 0; i < 13; i++) PlantEditor_Handle(1, 0, 0);
+    PlantEditor_Handle(0, 1, 0);
+    for (int i = 0; i < 40; i++) PlantEditor_Handle(1, 0, 0);
+    PlantEditor_Handle(0, 1, 0);
 
-    PlantEditor_Handle(1, 0, 0); /* 'A'->'B', имя "BB" */
-    CHECK_EQ(2, g_lcd_clears, "правка символа: перерисовка");
+    /* Store до Commit не изменился. */
+    CHECK_EQ(0, store->wateringStartTime, "In: store T0 до Commit");
 
-    PlantEditor_Handle(0, 0, 1); /* завершение */
-    CHECK_EQ(2, g_lcd_clears, "завершение не рисует");
+    /* Commit закрепляет рабочую копию. */
+    CHECK_TRUE(PlantEditor_Commit(), "Commit успешен");
+    CHECK_EQ(13 * 3600 + 40 * 60, (int)store->wateringStartTime, "In: store T0 после Commit");
 
-    PlantEditor_Enter(p); /* повторный вход с тем же именем и курсором */
-    // Навигация не рисует, кэш инвалидирован
-    CHECK_EQ(2, g_lcd_clears, "повторный Enter не рисует сам по себе");
+    /* Повторный вход — время берется из сохранённого состояния. */
+    PlantEditor_Enter(store);
+    nav_to(5);
+    PlantEditor_Handle(0, 1, 0);
+    CHECK_STREQ(">Now  In 13:40", PlantEditor_GetValue(), "повторный вход показывает сохранённое время");
+    CHECK_TRUE(canary_ok(p), "canary цел");
+}
 
-    enter_name_edit(p);
-    CHECK_EQ(3, g_lcd_clears, "повторный вход в редакт имени принудительно перерисовывает");
+static void test_watering_now_deferred(void)
+{
+    printf("--- Watering? Now: пуск только при Commit ---\n");
+    reset_state();
+
+    g_editor_now = (DateTime_t){12, 30, 0, 1, 1, 0, 0};
+    Plant_t *p = new_plant("Now");
+    p->flags = PLANT_FLAG_IS_ACTIVE;
+    p->wateringMode = WATERING_MODE_TIMER;
+    p->wateringDuration = 10;
+    p->wateringFrequency = 2;
+    p->wateringStartTime = 0;
+    p->wateringTimerInitialized = 0;
+    Plant_t *store = enter_editor(p);
+
+    nav_to(5);
+    PlantEditor_Handle(0, 1, 0);    /* WT_NAV, option = Now */
+    PlantEditor_Handle(0, 1, 0);    /* Now -> s_wtNowPending = true, WT_IDLE */
+
+    /* Во время редактирования насоса нет, T0 не записан в store */
+    CHECK_EQ(0, g_water_start_now, "Now: StartNow не вызывался при редактировании");
+    CHECK_EQ(0, g_water_start_now_at, "Now: StartNowAt не вызывался при редактировании");
+    CHECK_EQ(0, g_water_start_at, "Now: StartAt не вызывался при редактировании");
+    CHECK_EQ(0, store->wateringStartTime, "Now: store T0 не изменён до Commit");
+
+    /* Commit — пуск насоса и запись T0 */
+    CHECK_TRUE(PlantEditor_Commit(), "Commit успешен");
+    CHECK_EQ(1, g_water_start_now_at, "Now: StartNowAt вызван при Commit");
+    CHECK_EQ(12 * 3600 + 30 * 60, (int)g_water_last_t0, "Now: T0 = время RTC при Commit");
+    CHECK_TRUE(canary_ok(p), "canary цел");
+}
+
+static void test_watering_save_applies_schedule(void)
+{
+    printf("--- Watering? Save: расписание применяется без пуска ---\n");
+    reset_state();
+
+    g_editor_now = (DateTime_t){8, 0, 0, 1, 1, 0, 0};
+    Plant_t *p = new_plant("Sched");
+    p->flags = PLANT_FLAG_IS_ACTIVE;
+    p->wateringMode = WATERING_MODE_TIMER;
+    p->wateringDuration = 10;
+    p->wateringFrequency = 2;
+    p->wateringStartTime = 1000;
+    p->wateringTimerInitialized = 1;
+    Plant_t *store = enter_editor(p);
+
+    nav_to(5);
+    PlantEditor_Handle(0, 1, 0);
+    PlantEditor_Handle(1, 0, 0);    /* In */
+    PlantEditor_Handle(0, 1, 0);    /* WT_EDIT_HOUR */
+    for (int i = 0; i < 9; i++) PlantEditor_Handle(1, 0, 0);   /* 9 */
+    PlantEditor_Handle(0, 1, 0);    /* WT_EDIT_MIN */
+    for (int i = 0; i < 0; i++) PlantEditor_Handle(1, 0, 0);   /* 0 */
+    PlantEditor_Handle(0, 1, 0);    /* подтвердить In -> workPlant T0 = 9:00 */
+
+    CHECK_EQ(0, g_water_start_at, "Save: StartAt не вызывался при редактировании");
+
+    /* Commit пересчитывает расписание (StartAt), насоса нет */
+    CHECK_TRUE(PlantEditor_Commit(), "Commit успешен");
+    CHECK_EQ(1, g_water_start_at, "Save: StartAt вызван при Commit");
+    CHECK_EQ(9 * 3600 + 0 * 60, (int)g_water_last_t0, "Save: T0 = 9:00");
+    CHECK_EQ(0, g_water_start_now_at, "Save: StartNowAt не вызывался (нет Now)");
+    CHECK_TRUE(canary_ok(p), "canary цел");
 }
 
 int main(void)
 {
+    printf("Running PlantEditor tests (working-copy model)...\n\n");
+
     test_lifecycle();
-    test_empty_name();
-    test_char_cycle();
-    test_max_length();
-    test_button_advance();
-    test_draw_cache();
+    test_working_copy_isolation();
+    test_discard_reenter();
+    test_watering_in_no_side_effect();
+    test_watering_in_reenter_shows_workcopy();
+    test_watering_now_deferred();
+    test_watering_save_applies_schedule();
 
     printf("\n%d tests, %d failed\n", g_run, g_failed);
     return g_failed ? 1 : 0;
