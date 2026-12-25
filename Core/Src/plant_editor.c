@@ -307,7 +307,7 @@ const char *PlantEditor_GetValue(void)
     {
         uint8_t val = *(uint8_t*)ptr;
         if (item->id == PLANT_SETTINGS_WATERING_DURATION)
-            snprintf(valueBuf, VALUE_BUF_SIZE, "%u min", (unsigned)val);
+            snprintf(valueBuf, VALUE_BUF_SIZE, "%u sec", (unsigned)val);
         else if (item->id == PLANT_SETTINGS_WATERING_FREQUENCY)
             snprintf(valueBuf, VALUE_BUF_SIZE, "%u h", (unsigned)val);
         else

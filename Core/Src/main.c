@@ -27,6 +27,7 @@
 #include "encoder.h"
 #include "menu.h"
 #include "plant_store.h"
+#include "watering.h"
 #include <string.h>
 #include "Util.h"
 /* USER CODE END Includes */
@@ -120,6 +121,7 @@ int main(void)
   DS1302_Init();
   EncoderInit(&htim3);
   PlantStore_Init();
+  Watering_Init();
   MenuInit();
 
   /* USER CODE END 2 */
@@ -129,6 +131,7 @@ int main(void)
   while (1)
   {
 	  MenuUpdate();
+    Watering_Update();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
