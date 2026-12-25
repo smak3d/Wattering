@@ -69,6 +69,10 @@ typedef struct __attribute__((aligned(4)))
     uint8_t         sterilizationDuration;
     uint8_t         sterilizationFrequency;
 
+    /* ---- TIMER-полив: постоянное состояние (сохраняется во Flash) ---- */
+    uint32_t        wateringLastTime;      /* timestamp начала последнего полива, сек с 2000 */
+    uint8_t         wateringTimerInitialized; /* признак инициализации TIMER-цикла */
+
     char           name[16];
 
 } Plant_t;

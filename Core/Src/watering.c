@@ -2,6 +2,7 @@
 #include "main.h"
 #include "plant_store.h"
 #include "ds1302.h"
+#include <string.h>
 
 /* ===================== GPIO макросы (локальные, без .ioc) ==================== */
 
@@ -20,8 +21,8 @@
 #define PUMP_OFF    GPIO_PIN_RESET
 #define VALVE_ON    GPIO_PIN_SET
 #define VALVE_OFF   GPIO_PIN_RESET
-#define LED_ON      GPIO_PIN_SET
-#define LED_OFF     GPIO_PIN_RESET
+#define LED_ON      GPIO_PIN_RESET
+#define LED_OFF     GPIO_PIN_SET
 
 /* ===================== Состояния конечного автомата ==================== */
 
@@ -35,7 +36,9 @@ typedef enum {
 static WateringState_t  s_state           = WATERING_STATE_IDLE;
 static uint32_t         s_wateringStartTick = 0;
 static uint8_t          s_wateringPlantIndex = 0;
-static uint32_t         s_lastWateringTime[PLANT_STORE_CAPACITY] = {0};
+static uint32_t         s_lastCheckTick = 0;
+static uint32_t         s_lastFiredBoundary = 0;
+static uint8_t          s_lastFiredPlantIndex = 0;
 
 /* ===================== Вспомогательные функции ==================== */
 
@@ -64,9 +67,17 @@ static void AllOutputs_Off(void)
     Led_Set(false);
 }
 
-/* Переводит DateTime_t в секунды с 01.01.2000 для сравнения интервалов. */
+/* Переводит DateTime_t в секунды с 01.01.2000 для сравнения интервалов.
+ * Возвращает 0 при некорректных полях даты/времени. */
 static uint32_t DateTimeToEpochSeconds(const DateTime_t *dt)
 {
+    if (dt->month < 1 || dt->month > 12)
+        return 0;
+    if (dt->date < 1 || dt->date > 31)
+        return 0;
+    if (dt->hour > 23 || dt->min > 59 || dt->sec > 59)
+        return 0;
+
     static const uint8_t daysInMonth[] = {31, 28, 31, 30, 31, 30,
                                           31, 31, 30, 31, 30, 31};
 
@@ -89,6 +100,17 @@ static uint32_t DateTimeToEpochSeconds(const DateTime_t *dt)
          + (uint32_t)dt->hour * 3600UL
          + (uint32_t)dt->min * 60UL
          + (uint32_t)dt->sec;
+}
+
+/* Проверка, что время RTC вадно и не нулевое. */
+static bool RTC_IsValid(const DateTime_t *dt)
+{
+    if (!DS1302_IsTimeValid())
+        return false;
+    if (dt->year == 0 && dt->month == 0 && dt->date == 0 &&
+        dt->hour == 0 && dt->min == 0 && dt->sec == 0)
+        return false;
+    return true;
 }
 
 /* ===================== Публичный API ==================== */
@@ -117,6 +139,8 @@ void Watering_Init(void)
     s_state = WATERING_STATE_IDLE;
     s_wateringStartTick = 0;
     s_wateringPlantIndex = 0;
+    s_lastFiredBoundary = 0;
+    s_lastFiredPlantIndex = 0;
 }
 
 void Watering_Update(void)
@@ -125,8 +149,17 @@ void Watering_Update(void)
     {
     case WATERING_STATE_IDLE:
     {
+        uint32_t nowTick = HAL_GetTick();
+        if (nowTick - s_lastCheckTick < 1000U)
+            break;
+        s_lastCheckTick = nowTick;
+
         DateTime_t now;
         DS1302_GetTime(&now);
+
+        if (!RTC_IsValid(&now))
+            break;
+
         uint32_t currentSeconds = DateTimeToEpochSeconds(&now);
 
         uint8_t count = PlantStore_GetCount();
@@ -142,16 +175,31 @@ void Watering_Update(void)
                 continue;
             if (p->wateringFrequency == 0)
                 continue;
-
-            uint32_t intervalSeconds = (uint32_t)p->wateringFrequency * 3600UL;
-            uint32_t last = s_lastWateringTime[i];
-
-            bool due = (last == 0) || ((currentSeconds - last) >= intervalSeconds);
-            if (!due)
+            if (!p->wateringTimerInitialized)
                 continue;
 
+            uint32_t intervalSeconds = (uint32_t)p->wateringFrequency * 3600UL;
+            uint32_t t0 = p->wateringLastTime;
+
+            /* Если текущее время ещё не наступило точка отсчёта — ждём */
+            if (currentSeconds < t0)
+                continue;
+
+            /* Количество полностью прошедших интервалов с T0 */
+            uint32_t k = (currentSeconds - t0) / intervalSeconds;
+
+            /* Граница, на которую уже должен был наступить (или наступила) полив */
+            uint32_t currentBoundary = t0 + k * intervalSeconds;
+
+            /* Не запускать повторно один и тот же срок для одного растения */
+            if (s_lastFiredPlantIndex == i && currentBoundary == s_lastFiredBoundary)
+                continue;
+
+            /* Время пришло или прошло — запускаем полив */
             s_wateringPlantIndex = i;
             s_wateringStartTick = HAL_GetTick();
+            s_lastFiredPlantIndex = i;
+            s_lastFiredBoundary = currentBoundary;
 
             Valve_Set(true);
             Pump_Set(true);
@@ -180,13 +228,101 @@ void Watering_Update(void)
             Valve_Set(false);
             Led_Set(false);
 
-            DateTime_t now;
-            DS1302_GetTime(&now);
-            s_lastWateringTime[s_wateringPlantIndex] = DateTimeToEpochSeconds(&now);
-
             s_state = WATERING_STATE_IDLE;
         }
         break;
     }
     }
+}
+
+bool Watering_NeedsTimerInit(const Plant_t *before, const Plant_t *after)
+{
+    if (!after || !before)
+        return false;
+
+    if (!PlantIsActive(after))
+        return false;
+    if (Plant_GetWateringMode(after) != WATERING_MODE_TIMER)
+        return false;
+    if (after->wateringFrequency == 0)
+        return false;
+
+    /* Never initialized — first activation in TIMER mode */
+    if (!after->wateringTimerInitialized)
+        return true;
+
+    /* Frequency changed while already in TIMER mode → re-init */
+    if (Plant_GetWateringMode(before) == WATERING_MODE_TIMER &&
+        before->wateringFrequency != after->wateringFrequency)
+        return true;
+
+    /* MOISTURE → TIMER with frequency change → re-init */
+    if (Plant_GetWateringMode(before) == WATERING_MODE_MOISTURE &&
+        before->wateringFrequency != after->wateringFrequency)
+        return true;
+
+    return false;
+}
+
+void Watering_StartNow(uint8_t plantIndex)
+{
+    Plant_t *p = PlantStore_Get(plantIndex);
+    if (!p)
+        return;
+
+    DateTime_t now;
+    DS1302_GetTime(&now);
+
+    if (!RTC_IsValid(&now))
+        return;
+
+    uint32_t currentSeconds = DateTimeToEpochSeconds(&now);
+
+    p->wateringLastTime = currentSeconds;
+    p->wateringTimerInitialized = 1;
+
+    s_wateringPlantIndex = plantIndex;
+    s_wateringStartTick = HAL_GetTick();
+    s_lastFiredPlantIndex = plantIndex;
+    s_lastFiredBoundary = currentSeconds;
+
+    Valve_Set(true);
+    Pump_Set(true);
+    Led_Set(true);
+
+    s_state = WATERING_STATE_WATERING;
+
+    PlantStore_Save();
+}
+
+void Watering_StartAt(uint8_t plantIndex, uint32_t epochSeconds)
+{
+    Plant_t *p = PlantStore_Get(plantIndex);
+    if (!p)
+        return;
+
+    if (p->wateringFrequency == 0)
+        return;
+
+    /* T0 — это выбранное пользователем время первого полива.
+     * Следующие границы считаются как T0 + k * interval. */
+    p->wateringLastTime = epochSeconds;
+    p->wateringTimerInitialized = 1;
+
+    PlantStore_Save();
+}
+
+uint32_t Watering_ComputeEpochToday(uint8_t hour, uint8_t min)
+{
+    DateTime_t now;
+    DS1302_GetTime(&now);
+
+    if (!RTC_IsValid(&now))
+        return 0;
+
+    now.hour = hour;
+    now.min = min;
+    now.sec = 0;
+
+    return DateTimeToEpochSeconds(&now);
 }

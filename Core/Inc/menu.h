@@ -12,7 +12,10 @@ typedef enum{
 	MENU_PLANT_LIST,
 	MENU_DELETE_PLANT,
     MENU_PLANT_SETTINGS,
-	MENU_EXIT
+	MENU_EXIT,
+    MENU_WATERING_INIT,
+    MENU_WATERING_SET_HOUR,
+    MENU_WATERING_SET_MIN
 }MenuState;
 
 void MenuInit(void);
@@ -34,5 +37,9 @@ void MenuDrawDeleteConfirm(uint8_t id, uint8_t yesSelected);
 void MenuHandlePlantSettings(EncoderState_t s);
 
 void MenuHandleDeletePlant(EncoderState_t s);
+
+void MenuHandleWateringInit(EncoderState_t s);
+void MenuHandleWateringSetHour(EncoderState_t s);
+void MenuHandleWateringSetMin(EncoderState_t s);
 
 #endif /* INC_MENU_H_ */

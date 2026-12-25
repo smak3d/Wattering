@@ -81,7 +81,7 @@ static const PlantMenuItem plantMenu[] = {
     ITEM_BOOL(PLANT_SETTINGS_WATERING_MODE, "Watering Mode:", PlantIsVisible, (PlantFlags_t)0),
 
     // Числа - указываем лимиты прямо здесь
-    ITEM_U8(PLANT_SETTINGS_WATERING_DURATION, "Duration:", PlantIsVisible, wateringDuration, 0, 60, 1),
+    ITEM_U8(PLANT_SETTINGS_WATERING_DURATION, "Duration:", PlantIsVisible, wateringDuration, 0, 255, 1),
     ITEM_U8(PLANT_SETTINGS_WATERING_FREQUENCY, "Freq:", IsTimerMode, wateringFrequency, 0, 168, 1),
 
     // Float
