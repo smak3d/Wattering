@@ -519,7 +519,7 @@ void MenuHandlePlantSettings(EncoderState_t s)
 
 	if (PlantEditor_Handle(delta, buttonPressed, longPressed) == PLANT_EDITOR_DONE)
 	{
-		if (!PlantEditor_IsDirty() && !PlantEditor_HasPendingAction())
+		if (!PlantEditor_IsDirty())
 		{
 			currentMenu = MENU_MAIN;
 			I2C_LCD_Clear(I2C_LCD_1);

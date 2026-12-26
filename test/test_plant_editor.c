@@ -64,7 +64,6 @@ static int g_water_start_at = 0;
 static int g_water_compute_epoch = 0;
 static uint8_t g_water_last_index = 0;
 static uint32_t g_water_last_t0 = 0;
-static bool g_water_pending_at_start = false; /* pending на момент пуска насоса */
 
 void Watering_StartNow(uint8_t plantIndex) { g_water_start_now++; g_water_last_index = plantIndex; }
 void Watering_StartNowAt(uint8_t plantIndex, uint32_t t0)
@@ -72,7 +71,6 @@ void Watering_StartNowAt(uint8_t plantIndex, uint32_t t0)
     g_water_start_now_at++;
     g_water_last_index = plantIndex;
     g_water_last_t0 = t0;
-    g_water_pending_at_start = PlantEditor_HasPendingAction();
 }
 void Watering_StartAt(uint8_t plantIndex, uint32_t epochSeconds) { g_water_start_at++; g_water_last_index = plantIndex; g_water_last_t0 = epochSeconds; }
 uint32_t Watering_ComputeEpochToday(uint8_t hour, uint8_t min) { g_water_compute_epoch++; return (uint32_t)hour * 3600UL + (uint32_t)min * 60UL; }
@@ -130,7 +128,6 @@ static void reset_state(void)
     g_water_compute_epoch = 0;
     g_water_last_index = 0;
     g_water_last_t0 = 0;
-    g_water_pending_at_start = false;
     g_save_plant_fail = false;
 }
 
@@ -368,9 +365,9 @@ static void test_watering_in_reenter_shows_workcopy(void)
     CHECK_TRUE(canary_ok(p), "canary цел");
 }
 
-static void test_watering_now_deferred(void)
+static void test_watering_now_immediate(void)
 {
-    printf("--- Watering? Now: пуск только при Commit ---\n");
+    printf("--- Watering? Now: немедленный полив при выборе ---\n");
     reset_state();
 
     g_editor_now = (DateTime_t){12, 30, 0, 1, 1, 0, 0};
@@ -385,24 +382,54 @@ static void test_watering_now_deferred(void)
 
     nav_to(5);
     PlantEditor_Handle(0, 1, 0);    /* WT_NAV, option = Now */
-    PlantEditor_Handle(0, 1, 0);    /* Now -> s_wtNowPending = true, WT_IDLE */
-    CHECK_TRUE(PlantEditor_HasPendingAction(), "Now: намерение отражено в HasPendingAction");
+    PlantEditor_Handle(0, 1, 0);    /* Now -> пуск насоса сразу */
 
-    /* Во время редактирования насоса нет, T0 не записан в store */
-    CHECK_EQ(0, g_water_start_now, "Now: StartNow не вызывался при редактировании");
-    CHECK_EQ(0, g_water_start_now_at, "Now: StartNowAt не вызывался при редактировании");
-    CHECK_EQ(0, g_water_start_at, "Now: StartAt не вызывался при редактировании");
-    CHECK_EQ(0, store->wateringStartTime, "Now: store T0 не изменён до Commit");
+    /* Один пуск насоса ровно один раз при выборе команды */
+    CHECK_EQ(1, g_water_start_now, "Now: StartNow вызван ровно один раз при выборе");
+    CHECK_EQ(0, g_water_start_now_at, "Now: StartNowAt не вызывался");
+    CHECK_EQ(0, g_water_start_at, "Now: StartAt не вызывался");
 
-    /* Commit — один пуск насоса и запись T0 */
+    /* Сохранённые настройки и расписание не трогались */
+    CHECK_EQ(0, store->wateringStartTime, "Now: store T0 не изменён");
+    CHECK_EQ(0, store->wateringTimerInitialized, "Now: store initialized не изменён");
+    CHECK_TRUE(!PlantEditor_IsDirty(), "Now: редактор не грязный, сохранение не требуется");
+
+    /* Save не повторяет полив и не применяет отложенное действие */
     CHECK_TRUE(PlantEditor_Commit(), "Commit успешен");
-    CHECK_EQ(1, g_water_start_now_at, "Now: StartNowAt вызван при Commit");
-    CHECK_EQ(0, g_water_start_now, "Now→Save: StartNow не вызывался");
-    CHECK_EQ(0, g_water_start_at, "Now→Save: StartAt не вызывался");
-    CHECK_EQ(12 * 3600 + 30 * 60, (int)g_water_last_t0, "Now: T0 = время RTC при Commit");
-    /* Флаг снимается только после сохранения и применения, не до пуска */
-    CHECK_TRUE(g_water_pending_at_start, "Now→Save: флаг ещё установлен в момент пуска насоса");
-    CHECK_TRUE(!PlantEditor_HasPendingAction(), "Now→Save: pending снят после Commit");
+    CHECK_EQ(1, g_water_start_now, "Now→Save: дополнительных пусков нет");
+    CHECK_EQ(0, g_water_start_now_at, "Now→Save: StartNowAt не вызывался");
+    CHECK_EQ(0, g_water_start_at, "Now→Save: StartAt не вызывался (TimerInitialized=0)");
+    CHECK_EQ(0, store->wateringStartTime, "Now→Save: store T0 без изменений");
+    CHECK_TRUE(canary_ok(p), "canary цел");
+}
+
+static void test_watering_now_discard(void)
+{
+    printf("--- Now → Discard: полив был, расписание без изменений ---\n");
+    reset_state();
+
+    g_editor_now = (DateTime_t){12, 0, 0, 1, 1, 0, 0};
+    Plant_t *p = new_plant("NDsc");
+    p->flags = PLANT_FLAG_IS_ACTIVE;
+    p->wateringMode = WATERING_MODE_TIMER;
+    p->wateringDuration = 10;
+    p->wateringFrequency = 2;
+    p->wateringStartTime = 9 * 3600; /* текущее расписание 9:00 */
+    p->wateringTimerInitialized = 1;
+    Plant_t *store = enter_editor(p);
+
+    nav_to(5);
+    PlantEditor_Handle(0, 1, 0);    /* WT_NAV */
+    PlantEditor_Handle(0, 1, 0);    /* выбрать Now -> пуск насоса */
+    CHECK_EQ(1, g_water_start_now, "Now: StartNow вызван");
+
+    PlantEditor_Discard();
+    CHECK_TRUE(!PlantEditor_IsActive(), "Discard закрывает редактор");
+    CHECK_EQ(1, g_water_start_now, "Discard: StartNow не повторялся");
+    CHECK_EQ(0, g_water_start_now_at, "Discard: StartNowAt не вызывался");
+    CHECK_EQ(0, g_water_start_at, "Discard: StartAt не вызывался");
+    CHECK_EQ(9 * 3600, (int)store->wateringStartTime, "Discard: store T0 без изменений");
+    CHECK_EQ(1, store->wateringTimerInitialized, "Discard: store initialized без изменений");
     CHECK_TRUE(canary_ok(p), "canary цел");
 }
 
@@ -440,10 +467,92 @@ static void test_watering_save_applies_schedule(void)
     CHECK_TRUE(canary_ok(p), "canary цел");
 }
 
-/* Now → In → Save: Now взаимоисключающ с In, немедленного полива нет. */
-static void test_now_then_in_exclusive(void)
+/* In → Discard: рабочая копия меняется, действующее расписание не меняется. */
+static void test_watering_in_discard_keeps_schedule(void)
 {
-    printf("--- Now → In → Save: без немедленного полива ---\n");
+    printf("--- Watering? In + Discard: расписание не меняется ---\n");
+    reset_state();
+
+    g_editor_now = (DateTime_t){8, 0, 0, 1, 1, 0, 0};
+    Plant_t *p = new_plant("InD");
+    p->flags = PLANT_FLAG_IS_ACTIVE;
+    p->wateringMode = WATERING_MODE_TIMER;
+    p->wateringDuration = 10;
+    p->wateringFrequency = 2;
+    p->wateringStartTime = 9 * 3600; /* текущее расписание 9:00 */
+    p->wateringTimerInitialized = 1;
+    Plant_t *store = enter_editor(p);
+
+    nav_to(5);
+    PlantEditor_Handle(0, 1, 0);    /* WT_NAV */
+    PlantEditor_Handle(1, 0, 0);    /* option = In (T0 из рабочей копии = 9:00) */
+    PlantEditor_Handle(0, 1, 0);    /* WT_EDIT_HOUR */
+    for (int i = 0; i < 4; i++) PlantEditor_Handle(1, 0, 0);   /* 9 -> 13 */
+    PlantEditor_Handle(0, 1, 0);    /* WT_EDIT_MIN */
+    for (int i = 0; i < 40; i++) PlantEditor_Handle(1, 0, 0);  /* 0 -> 40 */
+    PlantEditor_Handle(0, 1, 0);    /* подтвердить In 13:40 в рабочей копии */
+
+    CHECK_EQ(0, g_water_start_at, "In: StartAt не вызывался при редактировании");
+    CHECK_TRUE(PlantEditor_IsDirty(), "In: есть несохранённые изменения");
+
+    PlantEditor_Discard();
+
+    CHECK_EQ(9 * 3600, (int)store->wateringStartTime, "Discard: store T0 без изменений");
+    CHECK_EQ(1, store->wateringTimerInitialized, "Discard: store initialized без изменений");
+    CHECK_EQ(0, g_water_start_at, "Discard: StartAt не вызывался");
+    CHECK_EQ(0, g_water_start_now, "Discard: StartNow не вызывался");
+    CHECK_TRUE(!PlantEditor_IsActive(), "Discard закрывает редактор");
+    CHECK_TRUE(canary_ok(p), "canary цел");
+}
+
+/* In → Now: рабочая копия меняется, полив сразу, Save применяет время из рабочей копии. */
+static void test_in_then_now_save(void)
+{
+    printf("--- In → Now: рабочая копия меняется, полив сразу, Save применяет время ---\n");
+    reset_state();
+
+    g_editor_now = (DateTime_t){0, 0, 0, 1, 1, 0, 0};
+    Plant_t *p = new_plant("InNow");
+    p->flags = PLANT_FLAG_IS_ACTIVE;
+    p->wateringMode = WATERING_MODE_TIMER;
+    p->wateringDuration = 10;
+    p->wateringFrequency = 2;
+    p->wateringStartTime = 0;
+    p->wateringTimerInitialized = 0;
+    Plant_t *store = enter_editor(p);
+
+    /* In 13:40 в рабочую копию */
+    nav_to(5);
+    PlantEditor_Handle(0, 1, 0);    /* WT_NAV */
+    PlantEditor_Handle(1, 0, 0);    /* option = In */
+    PlantEditor_Handle(0, 1, 0);    /* WT_EDIT_HOUR (из RTC = 00:00) */
+    for (int i = 0; i < 13; i++) PlantEditor_Handle(1, 0, 0);
+    PlantEditor_Handle(0, 1, 0);    /* WT_EDIT_MIN */
+    for (int i = 0; i < 40; i++) PlantEditor_Handle(1, 0, 0);
+    PlantEditor_Handle(0, 1, 0);    /* подтвердить In -> workPlant T0 = 13:40 */
+
+    CHECK_TRUE(PlantEditor_IsDirty(), "In: грязно, рабочая копия изменена");
+
+    /* Now -> немедленный полив, без изменений в рабочей копии */
+    PlantEditor_Handle(0, 1, 0);    /* WT_IDLE -> WT_NAV */
+    PlantEditor_Handle(1, 0, 0);    /* option = In -> Now */
+    PlantEditor_Handle(0, 1, 0);    /* выбрать Now */
+    CHECK_EQ(1, g_water_start_now, "Now: StartNow вызван");
+
+    /* Save применяет настройки из рабочей копии (T0 = 13:40), не повторяет полив */
+    CHECK_TRUE(PlantEditor_Commit(), "Commit успешен");
+    CHECK_EQ(1, g_water_start_at, "Save: StartAt вызван");
+    CHECK_EQ(13 * 3600 + 40 * 60, (int)g_water_last_t0, "Save: T0 = 13:40");
+    CHECK_EQ(13 * 3600 + 40 * 60, (int)store->wateringStartTime, "Save: store T0 = 13:40");
+    CHECK_EQ(1, store->wateringTimerInitialized, "Save: store initialized = 1");
+    CHECK_EQ(1, g_water_start_now, "Save: StartNow не повторялся");
+    CHECK_TRUE(canary_ok(p), "canary цел");
+}
+
+/* Now → In → Save: немедленный полив при Now, новое расписание 적용яется при Save. */
+static void test_now_then_in_save(void)
+{
+    printf("--- Now → In → Save: полив немедленно, расписание после Save ---\n");
     reset_state();
 
     g_editor_now = (DateTime_t){0, 0, 0, 1, 1, 0, 0};
@@ -458,105 +567,34 @@ static void test_now_then_in_exclusive(void)
 
     nav_to(5);
     PlantEditor_Handle(0, 1, 0);    /* WT_NAV, option = Now */
-    PlantEditor_Handle(0, 1, 0);    /* выбрать Now */
-    CHECK_TRUE(PlantEditor_HasPendingAction(), "Now выбран: намерение зафиксировано");
+    PlantEditor_Handle(0, 1, 0);    /* выбрать Now -> немедленный полив */
+    CHECK_EQ(1, g_water_start_now, "Now: StartNow вызван");
 
     /* повторное открытие Watering? и выбор In 13:40 */
     PlantEditor_Handle(0, 1, 0);    /* WT_IDLE -> WT_NAV */
-    PlantEditor_Handle(1, 0, 0);    /* option = In (подсветка) */
+    PlantEditor_Handle(1, 0, 0);    /* option = In */
     PlantEditor_Handle(0, 1, 0);    /* выбрать In -> WT_EDIT_HOUR */
-    CHECK_TRUE(!PlantEditor_HasPendingAction(), "выбор In отменяет Now");
     for (int i = 0; i < 13; i++) PlantEditor_Handle(1, 0, 0);
     PlantEditor_Handle(0, 1, 0);    /* WT_EDIT_MIN */
     for (int i = 0; i < 40; i++) PlantEditor_Handle(1, 0, 0);
     PlantEditor_Handle(0, 1, 0);    /* подтвердить In */
 
+    CHECK_EQ(1, g_water_start_now, "после In StartNow не повторялся");
+    CHECK_EQ(0, g_water_start_at, "StartAt не вызывался до Save");
+
     CHECK_TRUE(PlantEditor_Commit(), "Commit успешен");
     CHECK_EQ(0, g_water_start_now_at, "Now→In→Save: StartNowAt не вызывался");
-    CHECK_EQ(0, g_water_start_now, "Now→In→Save: StartNow не вызывался");
-    CHECK_EQ(1, g_water_start_at, "Now→In→Save: применено расписание In");
+    CHECK_EQ(1, g_water_start_at, "Now→In→Save: StartAt вызван при Commit");
     CHECK_EQ(13 * 3600 + 40 * 60, (int)g_water_last_t0, "Now→In→Save: T0 = 13:40");
     CHECK_EQ(13 * 3600 + 40 * 60, (int)store->wateringStartTime, "Now→In→Save: store T0 = 13:40");
-    CHECK_TRUE(!PlantEditor_HasPendingAction(), "Now→In→Save: pending снят");
+    CHECK_EQ(1, store->wateringTimerInitialized, "Now→In→Save: store initialized = 1");
     CHECK_TRUE(canary_ok(p), "canary цел");
 }
 
-/* Now → Discard: полив не запускается. */
-static void test_now_discard(void)
+/* Now → выход → новый вход: старый Now не повторяется. */
+static void test_now_not_in_next_session(void)
 {
-    printf("--- Now → Discard: полив не запускается ---\n");
-    reset_state();
-
-    g_editor_now = (DateTime_t){12, 0, 0, 1, 1, 0, 0};
-    Plant_t *p = new_plant("NDsc");
-    p->flags = PLANT_FLAG_IS_ACTIVE;
-    p->wateringMode = WATERING_MODE_TIMER;
-    p->wateringDuration = 10;
-    p->wateringFrequency = 2;
-    p->wateringStartTime = 0;
-    p->wateringTimerInitialized = 0;
-    Plant_t *store = enter_editor(p);
-
-    nav_to(5);
-    PlantEditor_Handle(0, 1, 0);    /* WT_NAV */
-    PlantEditor_Handle(0, 1, 0);    /* выбрать Now */
-    CHECK_TRUE(PlantEditor_HasPendingAction(), "Now выбран");
-
-    PlantEditor_Discard();
-    CHECK_TRUE(!PlantEditor_HasPendingAction(), "Discard снимает Now");
-    CHECK_TRUE(!PlantEditor_IsActive(), "Discard закрывает редактор");
-    CHECK_EQ(0, g_water_start_now_at, "Discard: StartNowAt не вызывался");
-    CHECK_EQ(0, g_water_start_now, "Discard: StartNow не вызывался");
-    CHECK_EQ(0, g_water_start_at, "Discard: StartAt не вызывался");
-    CHECK_EQ(0, store->wateringStartTime, "Discard: store T0 не изменён");
-    CHECK_EQ(0, store->wateringTimerInitialized, "Discard: store initialized не изменён");
-    CHECK_TRUE(canary_ok(p), "canary цел");
-}
-
-/* Now → ошибка Flash → повторный Save: намерение сохраняется. */
-static void test_now_save_error_keeps_intention(void)
-{
-    printf("--- Now → ошибка Flash → повторный Save ---\n");
-    reset_state();
-
-    g_editor_now = (DateTime_t){12, 30, 0, 1, 1, 0, 0};
-    Plant_t *p = new_plant("NErr");
-    p->flags = PLANT_FLAG_IS_ACTIVE;
-    p->wateringMode = WATERING_MODE_TIMER;
-    p->wateringDuration = 10;
-    p->wateringFrequency = 2;
-    p->wateringStartTime = 0;
-    p->wateringTimerInitialized = 0;
-    Plant_t *store = enter_editor(p);
-
-    nav_to(5);
-    PlantEditor_Handle(0, 1, 0);    /* WT_NAV */
-    PlantEditor_Handle(0, 1, 0);    /* выбрать Now */
-    CHECK_TRUE(PlantEditor_HasPendingAction(), "Now выбран");
-
-    g_save_plant_fail = true;
-    CHECK_TRUE(!PlantEditor_Commit(), "Commit при отказе Flash возвращает false");
-    CHECK_TRUE(PlantEditor_HasPendingAction(), "отказ Flash: намерение Now сохранено");
-    CHECK_TRUE(PlantEditor_IsActive(), "отказ Flash: редактор остаётся открыт");
-    CHECK_EQ(0, g_water_start_now_at, "отказ Flash: насос не запускался");
-    CHECK_EQ(0, g_water_start_at, "отказ Flash: расписание не применялось");
-    CHECK_EQ(0, store->wateringStartTime, "отказ Flash: store T0 восстановлен");
-    CHECK_EQ(0, store->wateringTimerInitialized, "отказ Flash: store initialized восстановлен");
-    CHECK_EQ(10, store->wateringDuration, "отказ Flash: store не изменён");
-
-    g_save_plant_fail = false;
-    CHECK_TRUE(PlantEditor_Commit(), "повторный Save успешен");
-    CHECK_EQ(1, g_water_start_now_at, "повторный Save: ровно один пуск насоса");
-    CHECK_EQ(12 * 3600 + 30 * 60, (int)g_water_last_t0, "повторный Save: T0 = время RTC");
-    CHECK_TRUE(!PlantEditor_HasPendingAction(), "повторный Save: pending снят");
-    CHECK_TRUE(canary_ok(p), "canary цел");
-}
-
-/* Now → выход → новый вход → правка другого параметра → Save:
- * старый Now не выполняется в новой сессии. */
-static void test_now_not_inherited_next_session(void)
-{
-    printf("--- Now не наследуется новой сессией ---\n");
+    printf("--- Now не повторяется в следующей сессии ---\n");
     reset_state();
 
     g_editor_now = (DateTime_t){12, 0, 0, 1, 1, 0, 0};
@@ -572,7 +610,7 @@ static void test_now_not_inherited_next_session(void)
     nav_to(5);
     PlantEditor_Handle(0, 1, 0);    /* WT_NAV */
     PlantEditor_Handle(0, 1, 0);    /* выбрать Now */
-    CHECK_TRUE(PlantEditor_HasPendingAction(), "Now выбран в первой сессии");
+    CHECK_EQ(1, g_water_start_now, "Now выбран: StartNow вызван");
 
     /* выход из редактора без Save */
     CHECK_EQ(PLANT_EDITOR_DONE, PlantEditor_Handle(0, 0, 1), "выход из редактора");
@@ -580,7 +618,6 @@ static void test_now_not_inherited_next_session(void)
 
     /* новый вход в ту же настройку */
     PlantEditor_Enter(store, false);
-    CHECK_TRUE(!PlantEditor_HasPendingAction(), "новая сессия не наследует Now");
 
     /* правка другого параметра: Duration 100 → 110 */
     nav_to(3);
@@ -590,10 +627,9 @@ static void test_now_not_inherited_next_session(void)
 
     CHECK_TRUE(PlantEditor_Commit(), "Commit успешен");
     CHECK_EQ(110, store->wateringDuration, "новая сессия: Duration сохранён");
-    CHECK_EQ(0, g_water_start_now_at, "новая сессия: старый Now не выполнен");
-    CHECK_EQ(0, g_water_start_now, "новая сессия: StartNow не вызывался");
+    CHECK_EQ(1, g_water_start_now, "новая сессия: старый Now не повторён");
+    CHECK_EQ(0, g_water_start_now_at, "новая сессия: StartNowAt не вызывался");
     CHECK_EQ(0, g_water_start_at, "новая сессия: StartAt не вызывался");
-    CHECK_TRUE(!PlantEditor_HasPendingAction(), "новая сессия: pending снят");
     CHECK_TRUE(canary_ok(p), "canary цел");
 }
 
@@ -622,12 +658,38 @@ static void test_in_reopen_now_not_spontaneous(void)
     PlantEditor_Handle(0, 1, 0);    /* WT_EDIT_MIN */
     for (int i = 0; i < 5; i++) PlantEditor_Handle(1, 0, 0);
     PlantEditor_Handle(0, 1, 0);    /* подтвердить In */
-    CHECK_TRUE(!PlantEditor_HasPendingAction(), "In: Now не установлен");
+    CHECK_STREQ(" Now >In 09:05", PlantEditor_GetValue(), "повторный вход: подсвечен In, не Now");
 
     /* повторное открытие Watering? */
     PlantEditor_Handle(0, 1, 0);    /* WT_IDLE -> WT_NAV */
     CHECK_STREQ(" Now >In 09:05", PlantEditor_GetValue(), "повторный вход: подсвечен In, не Now");
-    CHECK_TRUE(!PlantEditor_HasPendingAction(), "повторный вход: Now не появился самопроизвольно");
+    CHECK_TRUE(canary_ok(p), "canary цел");
+}
+
+/* Первый вход в Watering?: стрелка «>» отсутствует до нажатия кнопки. */
+static void test_watering_first_entry_no_arrow(void)
+{
+    printf("--- Watering? first entry: no arrow until button press ---\n");
+    reset_state();
+
+    g_editor_now = (DateTime_t){12, 0, 0, 1, 1, 0, 0};
+    Plant_t *p = new_plant("First");
+    p->flags = PLANT_FLAG_IS_ACTIVE;
+    p->wateringMode = WATERING_MODE_TIMER;
+    p->wateringDuration = 10;
+    p->wateringFrequency = 2;
+    p->wateringStartTime = 0;
+    p->wateringTimerInitialized = 0;
+    enter_editor(p);
+
+    /* Перейти к Watering? без нажатия кнопки — состояние WT_IDLE, нет «>». */
+    nav_to(5);
+    CHECK_STREQ(" Now  In 12:00", PlantEditor_GetValue(), "первый вход: нет «>» около Now");
+
+    /* Первое нажатие кнопки — WT_NAV, «>» около Now. */
+    PlantEditor_Handle(0, 1, 0);
+    CHECK_STREQ(">Now  In 12:00", PlantEditor_GetValue(), "после нажатия: «>» около Now");
+
     CHECK_TRUE(canary_ok(p), "canary цел");
 }
 
@@ -674,7 +736,6 @@ static void test_new_plant_save_remains(void)
     CHECK_TRUE(PlantEditor_Commit(), "Commit успешен");
     CHECK_EQ(1, PlantStore_GetCount(), "запись осталась в Store после Save");
     CHECK_EQ(20, store->wateringDuration, "Duration сохранён в store");
-    CHECK_TRUE(!PlantEditor_HasPendingAction(), "после Save нет отложенных действий");
 }
 
 /* 3. Редактирование существующего → Discard: исходная запись не удалена и не изменена. */
@@ -785,12 +846,16 @@ int main(void)
     test_discard_reenter();
     test_watering_in_no_side_effect();
     test_watering_in_reenter_shows_workcopy();
-    test_watering_now_deferred();
+    test_watering_now_immediate();
+    test_watering_now_discard();
+    test_watering_in_no_side_effect();
+    test_watering_in_reenter_shows_workcopy();
     test_watering_save_applies_schedule();
-    test_now_then_in_exclusive();
-    test_now_discard();
-    test_now_save_error_keeps_intention();
-    test_now_not_inherited_next_session();
+    test_watering_in_discard_keeps_schedule();
+    test_now_then_in_save();
+    test_in_then_now_save();
+    test_now_not_in_next_session();
+    test_watering_first_entry_no_arrow();
     test_in_reopen_now_not_spontaneous();
     test_new_plant_discard_removed();
     test_new_plant_save_remains();
